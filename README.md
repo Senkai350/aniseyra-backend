@@ -82,6 +82,7 @@ Module checksums are committed in go.sum; CI verifies that go mod tidy does not 
 | POST | /auth/register, /auth/login | Public, no email |
 | GET / POST | /auth/me, /auth/logout | Session |
 | GET / POST | /users | users.read / users.write |
+| GET | /users/options?q=login&limit=30 | users.read or licenses.manage; minimal user search |
 | GET / DELETE | /users/{id} | users.read / users.write |
 | PUT | /users/{id}/roles | Admin |
 | GET | /roles, /permissions | roles.read |

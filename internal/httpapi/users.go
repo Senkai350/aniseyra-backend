@@ -14,6 +14,7 @@ func validCredentials(c domain.Credentials)error{
  if !auth.ValidLogin(auth.NormalizeLogin(c.Login))||len(c.Password)<12||len(c.Password)>72{return huma.Error400BadRequest("Invalid login or password length (12-72 bytes)")};return nil
 }
 func(s *Server) registerUsers(api huma.API){
+ huma.Register(api,op("GET","/users/options","search-user-options","Users",true),s.userOptions)
  huma.Register(api,op("POST","/auth/register","register","Auth",false),func(ctx context.Context,in *CredentialsInput)(*Response[domain.User],error){
   if err:=validCredentials(in.Body);err!=nil{return nil,err};u,err:=s.Auth.Create(ctx,in.Body.Login,in.Body.Password);if err!=nil{return nil,fail(err)};return good(u)
  })
