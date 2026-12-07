@@ -4,7 +4,7 @@ import (
  "database/sql"
  "strings"
  "encoding/json"
- "net/url"
+ "regexp"
  "fmt"
  "bytes"
  "image"
@@ -19,7 +19,7 @@ type SocialList struct{AuthInput; Page; Kind string `query:"kind" default:"frien
 type EditProfile struct{AuthInput;Body domain.ProfileInput}
 type RelationshipInput struct{IDInput;Body struct{Action string `json:"action" enum:"request,accept,remove,block,unblock"`}}
 type NoteInput struct{IDInput;Body struct{Note string `json:"note" maxLength:"1000"`}}
-type PresenceInput struct{AuthInput;Body struct{Title string `json:"title" maxLength:"256"`;Episode string `json:"episode" maxLength:"64"`;Source string `json:"source,omitempty" maxLength:"128"`;Dub string `json:"dub,omitempty" maxLength:"128"`;PosterURL string `json:"posterURL,omitempty" maxLength:"2048"`}}
+type PresenceInput struct{AuthInput;Body struct{Title string `json:"title" maxLength:"256"`;Episode string `json:"episode" maxLength:"64"`;Source string `json:"source,omitempty" maxLength:"128"`;Dub string `json:"dub,omitempty" maxLength:"128"`;PosterKey string `json:"posterKey,omitempty" maxLength:"64"`;PosterData string `json:"posterData,omitempty" maxLength:"699052"`}}
 type MediaInput struct{IDInput;Kind string `path:"kind" enum:"avatar,banner"`}
 type MediaUpload struct{AuthInput;Kind string `path:"kind" enum:"avatar,banner"`;Body struct{Data string `json:"data" maxLength:"5592408"`}}
 type MediaResult struct{Data string `json:"data"`}
@@ -33,7 +33,7 @@ const profileSQL=`SELECT u.id,u.login,COALESCE(NULLIF(u.nickname,''),u.login),CA
  CASE WHEN (u.id=$1 OR r.accepted) AND b.user_id IS NULL AND u.share_activity AND u.presence<>'invisible' AND p.expires_at>now() THEN p.episode ELSE '' END,
  CASE WHEN (u.id=$1 OR r.accepted) AND b.user_id IS NULL AND u.share_activity AND u.presence<>'invisible' AND p.expires_at>now() THEN p.activity_source ELSE '' END,
  CASE WHEN (u.id=$1 OR r.accepted) AND b.user_id IS NULL AND u.share_activity AND u.presence<>'invisible' AND p.expires_at>now() THEN p.activity_dub ELSE '' END,
- CASE WHEN (u.id=$1 OR r.accepted) AND b.user_id IS NULL AND u.share_activity AND u.presence<>'invisible' AND p.expires_at>now() THEN p.activity_poster_url ELSE '' END,
+ CASE WHEN (u.id=$1 OR r.accepted) AND b.user_id IS NULL AND u.share_activity AND u.presence<>'invisible' AND p.expires_at>now() AND p.activity_poster_data IS NOT NULL THEN '/api/v1/social/users/'||u.id||'/activity-poster?v='||p.activity_poster_url ELSE '' END,
  CASE WHEN b.user_id IS NULL THEN COALESCE((SELECT json_agg(json_build_object('name',rr.name,'color',rr.color) ORDER BY rr.name) FROM roles rr JOIN user_roles ur ON ur.role_id=rr.id WHERE ur.user_id=u.id),'[]'::json) ELSE '[]'::json END,
  CASE WHEN u.id=$1 THEN u.share_activity ELSE false END,u.created_at,u.updated_at
  FROM users u LEFT JOIN user_relationships r ON r.low_id=LEAST(u.id,$1) AND r.high_id=GREATEST(u.id,$1)
@@ -76,10 +76,18 @@ func(s *Server) registerSocial(api huma.API){
  if err!=nil{return nil,fail(err)};n,_:=res.RowsAffected();if n==0{return nil,fail(sql.ErrNoRows)};return good(domain.OK{OK:true})})
  huma.Register(api,op("POST","/social/presence","heartbeat","Social",true),func(ctx context.Context,in *PresenceInput)(*Response[domain.OK],error){
  p,e:=s.principal(ctx,in.Authorization);if e!=nil{return nil,e}
- title:=strings.TrimSpace(in.Body.Title);episode,source,dub,poster:=in.Body.Episode,in.Body.Source,in.Body.Dub,in.Body.PosterURL
- if title==""{episode="";source="";dub="";poster=""}
- if poster!=""{u,err:=url.Parse(poster);if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.User!=nil{poster=""}}
- _,err:=s.DB.ExecContext(ctx,`INSERT INTO user_presence(user_id,activity_title,episode,activity_source,activity_dub,activity_poster_url,expires_at) SELECT id,CASE WHEN share_activity AND presence<>'invisible' THEN $2 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $3 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $4 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $5 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $6 ELSE '' END,now()+interval '90 seconds' FROM users WHERE id=$1 AND deleted_at IS NULL ON CONFLICT(user_id) DO UPDATE SET activity_title=excluded.activity_title,episode=excluded.episode,activity_source=excluded.activity_source,activity_dub=excluded.activity_dub,activity_poster_url=excluded.activity_poster_url,expires_at=excluded.expires_at`,p.User.ID,title,episode,source,dub,poster);if err!=nil{return nil,fail(err)};return good(domain.OK{OK:true})})
+ title:=strings.TrimSpace(in.Body.Title);episode,source,dub,key:=in.Body.Episode,in.Body.Source,in.Body.Dub,in.Body.PosterKey
+ if title==""{episode="";source="";dub="";key=""}
+ if !posterKeyPattern.MatchString(key){key=""}
+ var thumbnail []byte
+ if key!=""&&in.Body.PosterData!=""{thumbnail=makeActivityThumbnail(in.Body.PosterData)}
+ _,err:=s.DB.ExecContext(ctx,`INSERT INTO user_presence(user_id,activity_title,episode,activity_source,activity_dub,activity_poster_url,activity_poster_data,expires_at) SELECT id,CASE WHEN share_activity AND presence<>'invisible' THEN $2 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $3 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $4 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $5 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $6 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $7::bytea ELSE NULL END,now()+interval '90 seconds' FROM users WHERE id=$1 AND deleted_at IS NULL ON CONFLICT(user_id) DO UPDATE SET activity_title=excluded.activity_title,episode=excluded.episode,activity_source=excluded.activity_source,activity_dub=excluded.activity_dub,activity_poster_url=excluded.activity_poster_url,activity_poster_data=CASE WHEN excluded.activity_poster_url='' THEN NULL WHEN excluded.activity_poster_data IS NOT NULL THEN excluded.activity_poster_data WHEN user_presence.activity_poster_url=excluded.activity_poster_url THEN user_presence.activity_poster_data ELSE NULL END,expires_at=excluded.expires_at`,p.User.ID,title,episode,source,dub,key,thumbnail);if err!=nil{return nil,fail(err)};return good(domain.OK{OK:true})})
+ huma.Register(api,op("GET","/social/users/{id}/activity-poster","activity-poster","Social",true),func(ctx context.Context,in *IDInput)(*Response[MediaResult],error){
+  p,e:=s.principal(ctx,in.Authorization);if e!=nil{return nil,e}
+  var data []byte
+  err:=s.DB.QueryRowContext(ctx,`SELECT a.activity_poster_data FROM user_presence a JOIN users u ON u.id=a.user_id WHERE a.user_id=$2 AND u.deleted_at IS NULL AND u.share_activity AND u.presence<>'invisible' AND a.expires_at>now() AND a.activity_title<>'' AND a.activity_poster_data IS NOT NULL AND ($1=$2 OR EXISTS(SELECT 1 FROM user_relationships r WHERE r.low_id=LEAST($1::bigint,$2::bigint) AND r.high_id=GREATEST($1,$2) AND r.accepted)) AND NOT EXISTS(SELECT 1 FROM user_blocks WHERE (user_id=$1 AND target_id=$2) OR (user_id=$2 AND target_id=$1))`,p.User.ID,in.ID).Scan(&data)
+  if err!=nil{return nil,fail(err)};return good(MediaResult{Data:"data:image/png;base64,"+base64.StdEncoding.EncodeToString(data)})
+ })
  upload:=op("PUT","/social/me/media/{kind}","upload-profile-media","Social",true);upload.MaxBodyBytes=6*1024*1024
  huma.Register(api,upload,s.uploadProfileMedia)
  huma.Register(api,op("GET","/social/users/{id}/media/{kind}","read-profile-media","Social",true),func(ctx context.Context,in *MediaInput)(*Response[MediaResult],error){
@@ -118,4 +126,19 @@ func(s *Server) uploadProfileMedia(ctx context.Context,in *MediaUpload)(*Respons
  var b bytes.Buffer;if err=png.Encode(&b,img);err!=nil||b.Len()>4*1024*1024{return nil,huma.Error400BadRequest("Encoded image exceeds 4 MiB")}
  _,err=s.DB.ExecContext(ctx,"INSERT INTO user_media(user_id,kind,data,mime) VALUES($1,$2,$3,'image/png') ON CONFLICT(user_id,kind) DO UPDATE SET data=excluded.data,mime=excluded.mime",p.User.ID,in.Kind,b.Bytes())
  if err!=nil{return nil,fail(err)};return good(domain.OK{OK:true})
+}
+
+var posterKeyPattern=regexp.MustCompile("^[a-f0-9]{64}$")
+
+// The server never fetches remote image URLs. Decode and center-crop a bounded
+// PNG/JPEG upload to prevent third-party tracking requests from viewers.
+func makeActivityThumbnail(data string)[]byte{
+ raw,err:=base64.StdEncoding.DecodeString(data);if err!=nil||len(raw)>512*1024{return nil}
+ cfg,_,err:=image.DecodeConfig(bytes.NewReader(raw));if err!=nil||cfg.Width<1||cfg.Height<1||cfg.Width>2048||cfg.Height>2048{return nil}
+ src,_,err:=image.Decode(bytes.NewReader(raw));if err!=nil{return nil}
+ b:=src.Bounds();side:=min(b.Dx(),b.Dy());if side<1{return nil}
+ x0,y0:=b.Min.X+(b.Dx()-side)/2,b.Min.Y+(b.Dy()-side)/2
+ dst:=image.NewRGBA(image.Rect(0,0,128,128))
+ for y:=0;y<128;y++{for x:=0;x<128;x++{dst.Set(x,y,src.At(x0+x*side/128,y0+y*side/128))}}
+ var out bytes.Buffer;if png.Encode(&out,dst)!=nil||out.Len()>131072{return nil};return out.Bytes()
 }

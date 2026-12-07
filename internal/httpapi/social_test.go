@@ -3,6 +3,9 @@ import (
  "bytes"
  "context"
  "encoding/json"
+ "encoding/base64"
+ "image"
+ "image/png"
  "fmt"
  "net/http/httptest"
  "os"
@@ -38,18 +41,25 @@ func TestSocialPrivacy(t *testing.T){
  }
  call("GET","/me","",nil,401)
  call("PUT","/me",owner.Token,domain.ProfileInput{Nickname:"Test nickname",AboutMe:"About me",Status:"online",ShareActivity:true},200)
- call("POST","/presence",owner.Token,map[string]string{"title":"Test anime","episode":"Серия 3","source":"AniSource","dub":"AniDub","posterURL":"https://example.invalid/poster.jpg"},200)
+ var picture bytes.Buffer;if err:=png.Encode(&picture,image.NewRGBA(image.Rect(0,0,16,32)));err!=nil{t.Fatal(err)}
+ key:=strings.Repeat("a",64)
+ call("POST","/presence",owner.Token,map[string]string{"title":"Test anime","episode":"Серия 3","source":"AniSource","dub":"AniDub","posterKey":key,"posterData":base64.StdEncoding.EncodeToString(picture.Bytes())},200)
+ call("GET",path(owner.User.ID)+"/activity-poster",stranger.Token,nil,404)
  if p:=profile(stranger,owner.User.ID);p.ActivityTitle!=""||p.ActivitySource!=""||p.ActivityDub!=""||p.ActivityPosterURL!=""||p.Status!="offline"{t.Fatal("activity leaked to stranger")}
  call("POST",path(friend.User.ID)+"/relationship",owner.Token,map[string]string{"action":"request"},200)
  if p:=profile(friend,owner.User.ID);p.Relationship!="incoming"||p.ActivityTitle!=""{t.Fatal("pending request leaked activity")}
  call("POST",path(friend.User.ID)+"/relationship",owner.Token,map[string]string{"action":"accept"},409)
  call("POST",path(owner.User.ID)+"/relationship",friend.Token,map[string]string{"action":"accept"},200)
- if p:=profile(friend,owner.User.ID);p.Relationship!="friend"||p.ActivityTitle!="Test anime"||p.Nickname!="Test nickname"||p.ActivitySource!="AniSource"||p.ActivityDub!="AniDub"||p.ActivityPosterURL!="https://example.invalid/poster.jpg"||len(p.Roles)==0{t.Fatalf("friend profile incorrect: %+v",p)}
+ if p:=profile(friend,owner.User.ID);p.Relationship!="friend"||p.ActivityTitle!="Test anime"||p.Nickname!="Test nickname"||p.ActivitySource!="AniSource"||p.ActivityDub!="AniDub"||!strings.HasPrefix(p.ActivityPosterURL,"/api/v1/social/users/")||len(p.Roles)==0{t.Fatalf("friend profile incorrect: %+v",p)}
+ call("GET",path(owner.User.ID)+"/activity-poster",friend.Token,nil,200)
+ call("POST","/presence",owner.Token,map[string]string{"title":"Test anime","episode":"Серия 3","source":"AniSource","dub":"AniDub","posterKey":key},200)
+ call("GET",path(owner.User.ID)+"/activity-poster",friend.Token,nil,200)
  call("PUT",path(owner.User.ID)+"/note",friend.Token,map[string]string{"note":"private"},200)
  if p:=profile(friend,owner.User.ID);p.Note!="private"{t.Fatal("note missing")}
  if p:=profile(stranger,owner.User.ID);p.Note!=""{t.Fatal("note leaked")}
  if _,err=db.ExecContext(ctx,"UPDATE user_presence SET expires_at=$2 WHERE user_id=$1",owner.User.ID,time.Now().Add(-time.Minute));err!=nil{t.Fatal(err)}
- if p:=profile(friend,owner.User.ID);p.Status!="offline"||p.ActivityTitle!=""{t.Fatal("expired presence still visible")}
+ if p:=profile(friend,owner.User.ID);p.Status!="offline"||p.ActivityTitle!=""||p.ActivityPosterURL!=""{t.Fatal("expired presence still visible")}
+ call("GET",path(owner.User.ID)+"/activity-poster",friend.Token,nil,404)
  call("POST",path(friend.User.ID)+"/relationship",owner.Token,map[string]string{"action":"block"},200)
  call("GET",path(owner.User.ID),friend.Token,nil,404)
  call("POST",path(owner.User.ID)+"/relationship",friend.Token,map[string]string{"action":"request"},404)
