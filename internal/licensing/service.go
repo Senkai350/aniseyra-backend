@@ -50,7 +50,7 @@ func(s Service) Plans(ctx context.Context)([]domain.LicensePlan,error){
  list:=[]domain.LicensePlan{};for rows.Next(){p,e:=scanPlan(rows);if e!=nil{return nil,e};list=append(list,p)};return list,rows.Err()
 }
 func(s Service) SavePlan(ctx context.Context,id int64,in domain.PlanInput)(domain.LicensePlan,error){
- in.Name=strings.TrimSpace(in.Name);if in.Name==""||len(in.Name)>64||in.Name=="Legacy"||len(in.Features)>32{return domain.LicensePlan{},ErrInvalid}
+ in.Name=strings.TrimSpace(in.Name);if in.Name==""||len(in.Name)>64||len(in.Features)>32{return domain.LicensePlan{},ErrInvalid}
  seen:=map[string]bool{};for _,f:=range in.Features{if !featureCode.MatchString(f)||seen[f]{return domain.LicensePlan{},ErrInvalid};seen[f]=true}
  if in.Features==nil{in.Features=[]string{}}
  raw,err:=json.Marshal(in.Features);if err!=nil{return domain.LicensePlan{},err}
@@ -61,7 +61,7 @@ func(s Service) SavePlan(ctx context.Context,id int64,in domain.PlanInput)(domai
  }else{
  args=append(args,id)
  err=tx.QueryRowContext(ctx,`UPDATE license_plans SET name=$1,description=$2,duration_days=$3,updates_days=$4,max_devices=$5,
- features=ARRAY(SELECT jsonb_array_elements_text($6::jsonb)),enabled=$7 WHERE id=$8 AND name<>'Legacy' RETURNING id`,args...).Scan(&id)
+ features=ARRAY(SELECT jsonb_array_elements_text($6::jsonb)),enabled=$7 WHERE id=$8 RETURNING id`,args...).Scan(&id)
  }
  if err!=nil{return domain.LicensePlan{},err}
  p,err:=scanPlan(tx.QueryRowContext(ctx,planSQL+" WHERE id=$1",id));if err!=nil{return p,err}

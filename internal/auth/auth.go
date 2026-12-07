@@ -44,10 +44,10 @@ func (s Service) Users(ctx context.Context,limit,offset int)([]domain.User,error
  items:=[]domain.User{};for rows.Next(){u,e:=scanUser(rows);if e!=nil{return nil,e};items=append(items,u)};return items,rows.Err()
 }
 func (s Service) Create(ctx context.Context,login,password string)(domain.User,error){
- hash,err:=HashPassword(password);if err!=nil{return domain.User{},err};subject,err:=RandomToken();if err!=nil{return domain.User{},err}
+ hash,err:=HashPassword(password);if err!=nil{return domain.User{},err}
  tx,err:=s.DB.BeginTx(ctx,nil);if err!=nil{return domain.User{},err};defer tx.Rollback()
  var id int64
- if err=tx.QueryRowContext(ctx,"INSERT INTO users(login,password_hash,license_subject) VALUES($1,$2,$3) RETURNING id",NormalizeLogin(login),string(hash),subject).Scan(&id);err!=nil{return domain.User{},err}
+ if err=tx.QueryRowContext(ctx,"INSERT INTO users(login,password_hash) VALUES($1,$2) RETURNING id",NormalizeLogin(login),string(hash)).Scan(&id);err!=nil{return domain.User{},err}
  if _,err=tx.ExecContext(ctx,"INSERT INTO user_roles(user_id,role_id) SELECT $1,id FROM roles WHERE name='user'",id);err!=nil{return domain.User{},err}
  if err=tx.Commit();err!=nil{return domain.User{},err};return s.User(ctx,id)
 }
@@ -75,7 +75,7 @@ func (s Service) Bootstrap(ctx context.Context,login,password string)error{
  if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id JOIN users u ON u.id=ur.user_id WHERE r.name='admin' AND u.deleted_at IS NULL)").Scan(&exists);err!=nil{return err}
  if exists{return tx.Commit()}
  if !ValidLogin(NormalizeLogin(login)){return errors.New("set BOOTSTRAP_ADMIN_LOGIN and BOOTSTRAP_ADMIN_PASSWORD before first startup")}
- h,err:=HashPassword(password);if err!=nil{return err};subject,err:=RandomToken();if err!=nil{return err};var id int64
- if err=tx.QueryRowContext(ctx,"INSERT INTO users(login,password_hash,license_subject) VALUES($1,$2,$3) RETURNING id",NormalizeLogin(login),string(h),subject).Scan(&id);err!=nil{return err}
+ h,err:=HashPassword(password);if err!=nil{return err};var id int64
+ if err=tx.QueryRowContext(ctx,"INSERT INTO users(login,password_hash) VALUES($1,$2) RETURNING id",NormalizeLogin(login),string(h)).Scan(&id);err!=nil{return err}
  if _,err=tx.ExecContext(ctx,"INSERT INTO user_roles(user_id,role_id) SELECT $1,id FROM roles WHERE name IN ('admin','user')",id);err!=nil{return err};return tx.Commit()
 }
