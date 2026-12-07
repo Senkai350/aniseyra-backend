@@ -67,7 +67,7 @@ func(s *Server) Handler()http.Handler{
  mux:=http.NewServeMux();cfg:=huma.DefaultConfig("AniSeyra API","1.0.0")
  cfg.Components.SecuritySchemes=map[string]*huma.SecurityScheme{"bearer":{Type:"http",Scheme:"bearer"}}
  if !s.EnableDocs{cfg.DocsPath="";cfg.OpenAPIPath="";cfg.SchemasPath=""}
- api:=humago.New(mux,cfg);s.registerUsers(api);s.registerRoles(api);s.registerReleases(api);s.registerLicenses(api)
+ api:=humago.New(mux,cfg);s.registerUsers(api);s.registerRoles(api);s.registerReleases(api);s.registerLicenses(api);s.registerSocial(api)
  huma.Register(api,op("GET","/health","health","System",false),func(ctx context.Context,_ *struct{})(*Response[map[string]string],error){
   if err:=s.DB.PingContext(ctx);err!=nil{return nil,huma.Error503ServiceUnavailable("Database unavailable")};return good(map[string]string{"status":"ok"})
  })
@@ -83,8 +83,8 @@ func(s *Server) middleware(next http.Handler)http.Handler{
   w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("Cache-Control","no-store");w.Header().Set("Referrer-Policy","no-referrer")
   if strings.HasPrefix(r.URL.Path,"/api/v1/"){
    host,_,err:=net.SplitHostPort(r.RemoteAddr);if err!=nil{host=r.RemoteAddr}
-   sensitive:=strings.HasPrefix(r.URL.Path,"/api/v1/auth/")||strings.HasPrefix(r.URL.Path,"/api/v1/licenses")
-   if sensitive&&r.Method=="POST"{
+   sensitive:=strings.HasPrefix(r.URL.Path,"/api/v1/auth/")||strings.HasPrefix(r.URL.Path,"/api/v1/licenses")||strings.HasPrefix(r.URL.Path,"/api/v1/social/")
+   if sensitive&&(r.Method=="POST"||r.Method=="PUT"){
     now:=time.Now();mu.Lock();for k,v:=range limits{if now.After(v.Until){delete(limits,k)}}
     v:=limits[host];if now.After(v.Until){v=counter{Until:now.Add(time.Minute)}}
     if v.N>=20||len(limits)>=10000&&v.N==0{mu.Unlock();http.Error(w,"Too many requests",429);return};v.N++;limits[host]=v;mu.Unlock()

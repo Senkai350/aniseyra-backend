@@ -164,3 +164,22 @@ from aniseyra-backend:
     docker compose -f compose.yaml -f compose.admin.yaml up -d --build
 
 Admin UI: http://127.0.0.1:8081 (local only). Publish using your HTTPS reverse proxy.
+
+## Pre-production database policy
+
+AniSeyra has not shipped to production yet. Strict backwards-compatible migrations
+are not required at this stage: schema changes and explicitly documented local
+database resets are allowed. Never apply a destructive reset to a production
+or shared database without explicit approval. Current migrations run normally;
+there is no automatic database reset on startup.
+
+## Social API
+
+Authenticated /api/v1/social routes expose account search, profiles, friendship
+requests, blocks, private per-viewer notes, profile images and presence. PNG/JPEG
+images are validated and re-encoded, stored in PostgreSQL (4 MiB limit, 2048px
+maximum dimension), and returned as authenticated data URLs. Profile avatarURL
+and bannerURL are relative authenticated API routes. Watching activity is opt-in,
+visible to accepted friends only, and expires 90 seconds after the last heartbeat.
+The last heartbeat from an account wins across devices. Blocking removes friendship
+and suppresses search/presence. No public image directory is exposed.
