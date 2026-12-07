@@ -1,5 +1,9 @@
 package domain
 import "time"
+type SocialRole struct {
+ Name string `json:"name"`
+ Color string `json:"color" pattern:"^#[0-9a-fA-F]{6}$"`
+}
 type SocialProfile struct {
  ID int64 `json:"id" minimum:"1"`
  Login string `json:"login"`
@@ -12,6 +16,10 @@ type SocialProfile struct {
  Status string `json:"status" enum:"online,idle,dnd,offline,invisible"`
  ActivityTitle string `json:"activityTitle"`
  Episode string `json:"episode"`
+ ActivitySource string `json:"activitySource"`
+ ActivityDub string `json:"activityDub"`
+ ActivityPosterURL string `json:"activityPosterURL"`
+ Roles []SocialRole `json:"roles"`
  ShareActivity bool `json:"shareActivity"`
  CreatedAt time.Time `json:"createdAt"`
  UpdatedAt time.Time `json:"updatedAt"`

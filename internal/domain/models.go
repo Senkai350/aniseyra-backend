@@ -20,6 +20,7 @@ type User struct {
 type Role struct {
 	ID int64 `json:"id" minimum:"1"`
 	Name string `json:"name" minLength:"1" maxLength:"64"`
+	Color string `json:"color" pattern:"^#[0-9a-fA-F]{6}$"`
 	Permissions []string `json:"permissions"`
 	Timestamps
 }

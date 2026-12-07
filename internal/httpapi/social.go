@@ -3,6 +3,8 @@ import (
  "context"
  "database/sql"
  "strings"
+ "encoding/json"
+ "net/url"
  "fmt"
  "bytes"
  "image"
@@ -17,7 +19,7 @@ type SocialList struct{AuthInput; Page; Kind string `query:"kind" default:"frien
 type EditProfile struct{AuthInput;Body domain.ProfileInput}
 type RelationshipInput struct{IDInput;Body struct{Action string `json:"action" enum:"request,accept,remove,block,unblock"`}}
 type NoteInput struct{IDInput;Body struct{Note string `json:"note" maxLength:"1000"`}}
-type PresenceInput struct{AuthInput;Body struct{Title string `json:"title" maxLength:"256"`;Episode string `json:"episode" maxLength:"64"`}}
+type PresenceInput struct{AuthInput;Body struct{Title string `json:"title" maxLength:"256"`;Episode string `json:"episode" maxLength:"64"`;Source string `json:"source,omitempty" maxLength:"128"`;Dub string `json:"dub,omitempty" maxLength:"128"`;PosterURL string `json:"posterURL,omitempty" maxLength:"2048"`}}
 type MediaInput struct{IDInput;Kind string `path:"kind" enum:"avatar,banner"`}
 type MediaUpload struct{AuthInput;Kind string `path:"kind" enum:"avatar,banner"`;Body struct{Data string `json:"data" maxLength:"5592408"`}}
 type MediaResult struct{Data string `json:"data"`}
@@ -29,6 +31,10 @@ const profileSQL=`SELECT u.id,u.login,COALESCE(NULLIF(u.nickname,''),u.login),CA
  CASE WHEN u.id=$1 THEN u.presence WHEN r.accepted AND b.user_id IS NULL AND u.presence<>'invisible' AND p.expires_at>now() THEN u.presence ELSE 'offline' END,
  CASE WHEN (u.id=$1 OR r.accepted) AND b.user_id IS NULL AND u.share_activity AND u.presence<>'invisible' AND p.expires_at>now() THEN p.activity_title ELSE '' END,
  CASE WHEN (u.id=$1 OR r.accepted) AND b.user_id IS NULL AND u.share_activity AND u.presence<>'invisible' AND p.expires_at>now() THEN p.episode ELSE '' END,
+ CASE WHEN (u.id=$1 OR r.accepted) AND b.user_id IS NULL AND u.share_activity AND u.presence<>'invisible' AND p.expires_at>now() THEN p.activity_source ELSE '' END,
+ CASE WHEN (u.id=$1 OR r.accepted) AND b.user_id IS NULL AND u.share_activity AND u.presence<>'invisible' AND p.expires_at>now() THEN p.activity_dub ELSE '' END,
+ CASE WHEN (u.id=$1 OR r.accepted) AND b.user_id IS NULL AND u.share_activity AND u.presence<>'invisible' AND p.expires_at>now() THEN p.activity_poster_url ELSE '' END,
+ CASE WHEN b.user_id IS NULL THEN COALESCE((SELECT json_agg(json_build_object('name',rr.name,'color',rr.color) ORDER BY rr.name) FROM roles rr JOIN user_roles ur ON ur.role_id=rr.id WHERE ur.user_id=u.id),'[]'::json) ELSE '[]'::json END,
  CASE WHEN u.id=$1 THEN u.share_activity ELSE false END,u.created_at,u.updated_at
  FROM users u LEFT JOIN user_relationships r ON r.low_id=LEAST(u.id,$1) AND r.high_id=GREATEST(u.id,$1)
  LEFT JOIN user_blocks b ON b.user_id=$1 AND b.target_id=u.id
@@ -36,9 +42,9 @@ const profileSQL=`SELECT u.id,u.login,COALESCE(NULLIF(u.nickname,''),u.login),CA
  LEFT JOIN user_presence p ON p.user_id=u.id
  WHERE u.deleted_at IS NULL AND (b.user_id IS NOT NULL OR NOT EXISTS(SELECT 1 FROM user_blocks x WHERE x.user_id=u.id AND x.target_id=$1))`
 func scanProfile(r rowScanner)(domain.SocialProfile,error){
- var p domain.SocialProfile
- err:=r.Scan(&p.ID,&p.Login,&p.Nickname,&p.AboutMe,&p.AvatarURL,&p.BannerURL,&p.Note,&p.Relationship,&p.Status,&p.ActivityTitle,&p.Episode,&p.ShareActivity,&p.CreatedAt,&p.UpdatedAt)
- return p,err
+ var p domain.SocialProfile;var roles []byte
+ err:=r.Scan(&p.ID,&p.Login,&p.Nickname,&p.AboutMe,&p.AvatarURL,&p.BannerURL,&p.Note,&p.Relationship,&p.Status,&p.ActivityTitle,&p.Episode,&p.ActivitySource,&p.ActivityDub,&p.ActivityPosterURL,&roles,&p.ShareActivity,&p.CreatedAt,&p.UpdatedAt)
+ if err==nil{err=json.Unmarshal(roles,&p.Roles)};return p,err
 }
 func(s *Server) profile(ctx context.Context,viewer,id int64)(*Response[domain.SocialProfile],error){
  p,err:=scanProfile(s.DB.QueryRowContext(ctx,profileSQL+" AND u.id=$2",viewer,id));if err!=nil{return nil,fail(err)};return good(p)
@@ -70,7 +76,10 @@ func(s *Server) registerSocial(api huma.API){
  if err!=nil{return nil,fail(err)};n,_:=res.RowsAffected();if n==0{return nil,fail(sql.ErrNoRows)};return good(domain.OK{OK:true})})
  huma.Register(api,op("POST","/social/presence","heartbeat","Social",true),func(ctx context.Context,in *PresenceInput)(*Response[domain.OK],error){
  p,e:=s.principal(ctx,in.Authorization);if e!=nil{return nil,e}
- _,err:=s.DB.ExecContext(ctx,`INSERT INTO user_presence(user_id,activity_title,episode,expires_at) SELECT id,CASE WHEN share_activity AND presence<>'invisible' THEN $2 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $3 ELSE '' END,now()+interval '90 seconds' FROM users WHERE id=$1 AND deleted_at IS NULL ON CONFLICT(user_id) DO UPDATE SET activity_title=excluded.activity_title,episode=excluded.episode,expires_at=excluded.expires_at`,p.User.ID,in.Body.Title,in.Body.Episode);if err!=nil{return nil,fail(err)};return good(domain.OK{OK:true})})
+ title:=strings.TrimSpace(in.Body.Title);episode,source,dub,poster:=in.Body.Episode,in.Body.Source,in.Body.Dub,in.Body.PosterURL
+ if title==""{episode="";source="";dub="";poster=""}
+ if poster!=""{u,err:=url.Parse(poster);if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.User!=nil{poster=""}}
+ _,err:=s.DB.ExecContext(ctx,`INSERT INTO user_presence(user_id,activity_title,episode,activity_source,activity_dub,activity_poster_url,expires_at) SELECT id,CASE WHEN share_activity AND presence<>'invisible' THEN $2 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $3 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $4 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $5 ELSE '' END,CASE WHEN share_activity AND presence<>'invisible' THEN $6 ELSE '' END,now()+interval '90 seconds' FROM users WHERE id=$1 AND deleted_at IS NULL ON CONFLICT(user_id) DO UPDATE SET activity_title=excluded.activity_title,episode=excluded.episode,activity_source=excluded.activity_source,activity_dub=excluded.activity_dub,activity_poster_url=excluded.activity_poster_url,expires_at=excluded.expires_at`,p.User.ID,title,episode,source,dub,poster);if err!=nil{return nil,fail(err)};return good(domain.OK{OK:true})})
  upload:=op("PUT","/social/me/media/{kind}","upload-profile-media","Social",true);upload.MaxBodyBytes=6*1024*1024
  huma.Register(api,upload,s.uploadProfileMedia)
  huma.Register(api,op("GET","/social/users/{id}/media/{kind}","read-profile-media","Social",true),func(ctx context.Context,in *MediaInput)(*Response[MediaResult],error){

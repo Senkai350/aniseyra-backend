@@ -38,13 +38,13 @@ func TestSocialPrivacy(t *testing.T){
  }
  call("GET","/me","",nil,401)
  call("PUT","/me",owner.Token,domain.ProfileInput{Nickname:"Test nickname",AboutMe:"About me",Status:"online",ShareActivity:true},200)
- call("POST","/presence",owner.Token,map[string]string{"title":"Test anime","episode":"Серия 3"},200)
- if p:=profile(stranger,owner.User.ID);p.ActivityTitle!=""||p.Status!="offline"{t.Fatal("activity leaked to stranger")}
+ call("POST","/presence",owner.Token,map[string]string{"title":"Test anime","episode":"Серия 3","source":"AniSource","dub":"AniDub","posterURL":"https://example.invalid/poster.jpg"},200)
+ if p:=profile(stranger,owner.User.ID);p.ActivityTitle!=""||p.ActivitySource!=""||p.ActivityDub!=""||p.ActivityPosterURL!=""||p.Status!="offline"{t.Fatal("activity leaked to stranger")}
  call("POST",path(friend.User.ID)+"/relationship",owner.Token,map[string]string{"action":"request"},200)
  if p:=profile(friend,owner.User.ID);p.Relationship!="incoming"||p.ActivityTitle!=""{t.Fatal("pending request leaked activity")}
  call("POST",path(friend.User.ID)+"/relationship",owner.Token,map[string]string{"action":"accept"},409)
  call("POST",path(owner.User.ID)+"/relationship",friend.Token,map[string]string{"action":"accept"},200)
- if p:=profile(friend,owner.User.ID);p.Relationship!="friend"||p.ActivityTitle!="Test anime"||p.Nickname!="Test nickname"{t.Fatalf("friend profile incorrect: %+v",p)}
+ if p:=profile(friend,owner.User.ID);p.Relationship!="friend"||p.ActivityTitle!="Test anime"||p.Nickname!="Test nickname"||p.ActivitySource!="AniSource"||p.ActivityDub!="AniDub"||p.ActivityPosterURL!="https://example.invalid/poster.jpg"||len(p.Roles)==0{t.Fatalf("friend profile incorrect: %+v",p)}
  call("PUT",path(owner.User.ID)+"/note",friend.Token,map[string]string{"note":"private"},200)
  if p:=profile(friend,owner.User.ID);p.Note!="private"{t.Fatal("note missing")}
  if p:=profile(stranger,owner.User.ID);p.Note!=""{t.Fatal("note leaked")}
