@@ -6,6 +6,7 @@ import (
  "database/sql"
  "encoding/json"
  "errors"
+ "fmt"
  "log/slog"
  "net"
  "net/http"
@@ -83,11 +84,24 @@ func(s *Server) middleware(next http.Handler)http.Handler{
   w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("Cache-Control","no-store");w.Header().Set("Referrer-Policy","no-referrer")
   if strings.HasPrefix(r.URL.Path,"/api/v1/"){
    host,_,err:=net.SplitHostPort(r.RemoteAddr);if err!=nil{host=r.RemoteAddr}
-   sensitive:=strings.HasPrefix(r.URL.Path,"/api/v1/auth/")||strings.HasPrefix(r.URL.Path,"/api/v1/licenses")||strings.HasPrefix(r.URL.Path,"/api/v1/social/")
-   if sensitive&&(r.Method=="POST"||r.Method=="PUT"){
+   sensitive:=strings.HasPrefix(r.URL.Path,"/api/v1/auth/")||strings.HasPrefix(r.URL.Path,"/api/v1/licenses")
+   if sensitive&&r.Method=="POST"{
     now:=time.Now();mu.Lock();for k,v:=range limits{if now.After(v.Until){delete(limits,k)}}
     v:=limits[host];if now.After(v.Until){v=counter{Until:now.Add(time.Minute)}}
     if v.N>=20||len(limits)>=10000&&v.N==0{mu.Unlock();http.Error(w,"Too many requests",429);return};v.N++;limits[host]=v;mu.Unlock()
+   }
+   if strings.HasPrefix(r.URL.Path,"/api/v1/social/")&&(r.Method=="POST"||r.Method=="PUT"){
+    token:=auth.Bearer(r.Header.Get("Authorization"))
+    if len(token)!=43{http.Error(w,"Authorization required",401);return}
+    // Separate account-session quota from the IP-level authentication limit.
+    key:=fmt.Sprintf("social:%x",auth.TokenHash(token))
+    now:=time.Now();mu.Lock();for k,v:=range limits{if now.After(v.Until){delete(limits,k)}}
+    v:=limits[key];if now.After(v.Until){v=counter{Until:now.Add(time.Minute)}}
+    if v.N>=60||len(limits)>=10000&&v.N==0{mu.Unlock();http.Error(w,"Too many requests",429);return};v.N++;limits[key]=v;mu.Unlock()
+    if strings.HasPrefix(r.URL.Path,"/api/v1/social/me/media/"){
+     if _,err:=s.principal(r.Context(),r.Header.Get("Authorization"));err!=nil{http.Error(w,"Authorization required",401);return}
+     select{case uploads<-struct{}{}:defer func(){<-uploads}();default:http.Error(w,"Upload capacity reached",429);return}
+    }
    }
    if r.Method=="POST"&&strings.HasSuffix(r.URL.Path,"/builds"){
     if _,err:=s.publisher(r.Context(),r.Header.Get("Authorization"));err!=nil{http.Error(w,"Upload authorization required",403);return}

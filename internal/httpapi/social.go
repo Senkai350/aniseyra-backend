@@ -21,9 +21,9 @@ type PresenceInput struct{AuthInput;Body struct{Title string `json:"title" maxLe
 type MediaInput struct{IDInput;Kind string `path:"kind" enum:"avatar,banner"`}
 type MediaUpload struct{AuthInput;Kind string `path:"kind" enum:"avatar,banner"`;Body struct{Data string `json:"data" maxLength:"5592408"`}}
 type MediaResult struct{Data string `json:"data"`}
-const profileSQL=`SELECT u.id,u.login,COALESCE(NULLIF(u.nickname,''),u.login),u.about_me,
- CASE WHEN EXISTS(SELECT 1 FROM user_media WHERE user_id=u.id AND kind='avatar') THEN '/api/v1/social/users/'||u.id||'/media/avatar' ELSE '' END,
- CASE WHEN EXISTS(SELECT 1 FROM user_media WHERE user_id=u.id AND kind='banner') THEN '/api/v1/social/users/'||u.id||'/media/banner' ELSE '' END,
+const profileSQL=`SELECT u.id,u.login,COALESCE(NULLIF(u.nickname,''),u.login),CASE WHEN b.user_id IS NULL THEN u.about_me ELSE '' END,
+ CASE WHEN b.user_id IS NULL AND EXISTS(SELECT 1 FROM user_media WHERE user_id=u.id AND kind='avatar') THEN '/api/v1/social/users/'||u.id||'/media/avatar' ELSE '' END,
+ CASE WHEN b.user_id IS NULL AND EXISTS(SELECT 1 FROM user_media WHERE user_id=u.id AND kind='banner') THEN '/api/v1/social/users/'||u.id||'/media/banner' ELSE '' END,
  COALESCE(n.note,''),
  CASE WHEN u.id=$1 THEN 'self' WHEN b.user_id IS NOT NULL THEN 'blocked' WHEN r.accepted THEN 'friend' WHEN r.requester_id=$1 THEN 'outgoing' WHEN r.requester_id IS NOT NULL THEN 'incoming' ELSE 'none' END,
  CASE WHEN u.id=$1 THEN u.presence WHEN r.accepted AND b.user_id IS NULL AND u.presence<>'invisible' AND p.expires_at>now() THEN u.presence ELSE 'offline' END,
@@ -34,7 +34,7 @@ const profileSQL=`SELECT u.id,u.login,COALESCE(NULLIF(u.nickname,''),u.login),u.
  LEFT JOIN user_blocks b ON b.user_id=$1 AND b.target_id=u.id
  LEFT JOIN user_notes n ON n.user_id=$1 AND n.target_id=u.id
  LEFT JOIN user_presence p ON p.user_id=u.id
- WHERE u.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM user_blocks x WHERE x.user_id=u.id AND x.target_id=$1)`
+ WHERE u.deleted_at IS NULL AND (b.user_id IS NOT NULL OR NOT EXISTS(SELECT 1 FROM user_blocks x WHERE x.user_id=u.id AND x.target_id=$1))`
 func scanProfile(r rowScanner)(domain.SocialProfile,error){
  var p domain.SocialProfile
  err:=r.Scan(&p.ID,&p.Login,&p.Nickname,&p.AboutMe,&p.AvatarURL,&p.BannerURL,&p.Note,&p.Relationship,&p.Status,&p.ActivityTitle,&p.Episode,&p.ShareActivity,&p.CreatedAt,&p.UpdatedAt)

@@ -28,14 +28,16 @@ func ValidLogin(s string)bool{return loginPattern.MatchString(s)}
 func HashPassword(s string)([]byte,error){if len(s)<12||len(s)>72{return nil,errors.New("password must be 12-72 UTF-8 bytes")};return bcrypt.GenerateFromPassword([]byte(s),12)}
 func RandomToken()(string,error){b:=make([]byte,32);if _,err:=rand.Read(b);err!=nil{return "",err};return base64.RawURLEncoding.EncodeToString(b),nil}
 func TokenHash(s string)[]byte{h:=sha256.Sum256([]byte(s));return h[:]}
-const userQuery=`SELECT u.id,u.login,u.created_at,u.updated_at,
+const userQuery=`SELECT u.id,u.login,u.created_at,u.updated_at,COALESCE(NULLIF(u.nickname,''),u.login),u.about_me,
+ CASE WHEN EXISTS(SELECT 1 FROM user_media WHERE user_id=u.id AND kind='avatar') THEN '/api/v1/social/users/'||u.id||'/media/avatar' ELSE '' END,
+ CASE WHEN EXISTS(SELECT 1 FROM user_media WHERE user_id=u.id AND kind='banner') THEN '/api/v1/social/users/'||u.id||'/media/banner' ELSE '' END,
  COALESCE((SELECT json_agg(r.name ORDER BY r.name) FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=u.id),'[]'::json),
  COALESCE((SELECT json_agg(x.name ORDER BY x.name) FROM (SELECT DISTINCT rp.permission_name AS name FROM role_permissions rp JOIN user_roles ur ON ur.role_id=rp.role_id WHERE ur.user_id=u.id)x),'[]'::json)
  FROM users u`
 type scanner interface{Scan(...any)error}
 func scanUser(row scanner)(domain.User,error){
  var u domain.User;var roles,perms []byte
- err:=row.Scan(&u.ID,&u.Login,&u.CreatedAt,&u.UpdatedAt,&roles,&perms);if err!=nil{return u,err}
+ err:=row.Scan(&u.ID,&u.Login,&u.CreatedAt,&u.UpdatedAt,&u.Nickname,&u.AboutMe,&u.AvatarURL,&u.BannerURL,&roles,&perms);if err!=nil{return u,err}
  if err=json.Unmarshal(roles,&u.Roles);err!=nil{return u,err};err=json.Unmarshal(perms,&u.Permissions);return u,err
 }
 func (s Service) User(ctx context.Context,id int64)(domain.User,error){return scanUser(s.DB.QueryRowContext(ctx,userQuery+" WHERE u.id=$1 AND u.deleted_at IS NULL",id))}

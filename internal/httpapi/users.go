@@ -44,6 +44,7 @@ func(s *Server) registerUsers(api huma.API){
   if _,err=tx.ExecContext(ctx,"UPDATE licenses SET status='revoked' WHERE user_id=$1",in.ID);err!=nil{return nil,fail(err)}
   if _,err=tx.ExecContext(ctx,"UPDATE license_activations SET revoked_at=COALESCE(revoked_at,now()),token_hash=NULL,token_expires_at=NULL WHERE license_id IN (SELECT id FROM licenses WHERE user_id=$1)",in.ID);err!=nil{return nil,fail(err)}
   if _,err=tx.ExecContext(ctx,"DELETE FROM license_challenges WHERE user_id=$1",in.ID);err!=nil{return nil,fail(err)}
+  for _,q:=range []string{"DELETE FROM user_presence WHERE user_id=$1","DELETE FROM user_media WHERE user_id=$1","DELETE FROM user_relationships WHERE low_id=$1 OR high_id=$1","DELETE FROM user_notes WHERE user_id=$1 OR target_id=$1","DELETE FROM user_blocks WHERE user_id=$1 OR target_id=$1"}{if _,err=tx.ExecContext(ctx,q,in.ID);err!=nil{return nil,fail(err)}}
   if err=tx.Commit();err!=nil{return nil,fail(err)};return good(domain.OK{OK:true})
  })
  huma.Register(api,op("PUT","/users/{id}/roles","assign-user-roles","Users",true),func(ctx context.Context,in *UserRolesInput)(*Response[domain.User],error){

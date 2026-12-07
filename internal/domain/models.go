@@ -9,6 +9,10 @@ type Timestamps struct {
 type User struct {
 	ID int64 `json:"id" minimum:"1"`
 	Login string `json:"login" minLength:"3" maxLength:"64"`
+ Nickname string `json:"nickname"`
+ AboutMe string `json:"aboutMe"`
+ AvatarURL string `json:"avatarURL"`
+ BannerURL string `json:"bannerURL"`
 	Roles []string `json:"roles"`
 	Permissions []string `json:"permissions"`
 	Timestamps
