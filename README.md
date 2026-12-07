@@ -27,9 +27,9 @@ multi-platform releases, and account-bound licenses via Keygate.
    origin. Do not expose the database or the storage directory publicly.
 
 For local Go development with Go 1.24 and PostgreSQL, export the environment
-variables, then run go mod tidy and go run ./cmd/server. Run go test ./...;
+variables, then run go mod download and go run ./cmd/server. Run go test ./...;
 integration tests require TEST_DATABASE_URL pointing to a disposable database.
-The initial commit intentionally needs dependency resolution to generate go.sum.
+Module checksums are committed in go.sum; CI verifies that go mod tidy does not change the module lock.
 
 ## API
 
@@ -118,3 +118,12 @@ production (it loads pinned third-party assets). Protect env files and CI secret
 back up storage and DB, run integration tests and a real Keygate test before
 production. No credentials or release files are public. The release API does
 not itself prevent a modified client from running offline.
+
+## Optional combined deployment
+
+Clone aniseyra-backend and aniseyra-admin into sibling directories. Run
+from aniseyra-backend:
+
+    docker compose -f compose.yaml -f compose.admin.yaml up -d --build
+
+Admin UI: http://127.0.0.1:8081 (local only). Publish using your HTTPS reverse proxy.
