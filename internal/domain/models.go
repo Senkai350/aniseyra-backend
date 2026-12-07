@@ -61,18 +61,4 @@ type Build struct {
 	DownloadURL string `json:"downloadUrl" minLength:"1"`
 	Timestamps
 }
-type License struct {
-	ID int64 `json:"id" minimum:"1"`
-	UserID int64 `json:"userId" minimum:"1"`
-	Login string `json:"login"`
-	ExternalID string `json:"externalId" minLength:"1"`
-	PlanID string `json:"planId"`
-	Enabled bool `json:"enabled"`
-	Timestamps
-}
-type LicenseStatus struct {
-	License License `json:"license"`
-	Valid bool `json:"valid"`
-	UpdatesUntil int64 `json:"updatesUntil,omitempty"`
-}
 type OK struct { OK bool `json:"ok"` }

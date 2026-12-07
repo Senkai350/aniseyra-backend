@@ -39,7 +39,10 @@ func(s *Server) registerUsers(api huma.API){
   if targetAdmin{return nil,huma.Error409Conflict("Remove administrator role first")}
   res,err:=tx.ExecContext(ctx,"UPDATE users SET deleted_at=now(),password_hash='' WHERE id=$1 AND deleted_at IS NULL",in.ID);if err!=nil{return nil,fail(err)};n,_:=res.RowsAffected();if n==0{return nil,fail(sql.ErrNoRows)}
   if _,err=tx.ExecContext(ctx,"DELETE FROM sessions WHERE user_id=$1",in.ID);err!=nil{return nil,fail(err)}
-  if _,err=tx.ExecContext(ctx,"UPDATE licenses SET enabled=false WHERE user_id=$1",in.ID);err!=nil{return nil,fail(err)}
+  if _,err=tx.ExecContext(ctx,"INSERT INTO license_events(license_id,actor_id,action,detail) SELECT id,$2,'account_deleted','Owner account deleted' FROM licenses WHERE user_id=$1 AND status<>'revoked'",in.ID,p.User.ID);err!=nil{return nil,fail(err)}
+  if _,err=tx.ExecContext(ctx,"UPDATE licenses SET status='revoked' WHERE user_id=$1",in.ID);err!=nil{return nil,fail(err)}
+  if _,err=tx.ExecContext(ctx,"UPDATE license_activations SET revoked_at=COALESCE(revoked_at,now()),token_hash=NULL,token_expires_at=NULL WHERE license_id IN (SELECT id FROM licenses WHERE user_id=$1)",in.ID);err!=nil{return nil,fail(err)}
+  if _,err=tx.ExecContext(ctx,"DELETE FROM license_challenges WHERE user_id=$1",in.ID);err!=nil{return nil,fail(err)}
   if err=tx.Commit();err!=nil{return nil,fail(err)};return good(domain.OK{OK:true})
  })
  huma.Register(api,op("PUT","/users/{id}/roles","assign-user-roles","Users",true),func(ctx context.Context,in *UserRolesInput)(*Response[domain.User],error){

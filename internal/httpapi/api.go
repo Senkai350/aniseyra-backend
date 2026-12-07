@@ -15,13 +15,13 @@ import (
  "time"
 
  "github.com/Senkai350/aniseyra-backend/internal/auth"
- "github.com/Senkai350/aniseyra-backend/internal/keygate"
+ "github.com/Senkai350/aniseyra-backend/internal/licensing"
  "github.com/danielgtaylor/huma/v2"
  "github.com/danielgtaylor/huma/v2/adapters/humago"
  "github.com/jackc/pgx/v5/pgconn"
 )
-type Server struct{ DB *sql.DB; Auth auth.Service; Keygate *keygate.Client; StorageDir,PublishToken string; EnableDocs bool }
-type AuthInput struct{ Authorization string `header:"Authorization" required:"false" hidden:"true"` }
+type Server struct{ DB *sql.DB; Auth auth.Service; Signer *licensing.Signer; StorageDir,PublishToken string; EnableDocs bool }
+type AuthInput struct{ Authorization string `header:"Authorization" required:"false" hidden:"true"`; DeviceToken string `header:"X-Device-Token" required:"false" maxLength:"43"` }
 type IDInput struct{ AuthInput; ID int64 `path:"id" minimum:"1"` }
 type Page struct{ Limit int `query:"limit" default:"50" minimum:"1" maximum:"200"`; Offset int `query:"offset" default:"0" minimum:"0" maximum:"1000000"` }
 type Response[T any] struct{ Body T }
@@ -38,8 +38,9 @@ func fail(err error)error{
  if err==nil{return nil}
  if errors.Is(err,sql.ErrNoRows){return huma.Error404NotFound("Not found")}
  if errors.Is(err,auth.ErrUnauthorized){return huma.Error401Unauthorized("Invalid credentials")}
- if errors.Is(err,keygate.ErrDenied){return huma.Error403Forbidden("License denied")}
- if errors.Is(err,keygate.ErrUnavailable){return huma.Error503ServiceUnavailable("Licensing unavailable")}
+ if errors.Is(err,licensing.ErrDenied){return huma.Error403Forbidden("License or device access denied")}
+ if errors.Is(err,licensing.ErrConflict){return huma.Error409Conflict("License operation conflicts with current state")}
+ if errors.Is(err,licensing.ErrInvalid){return huma.Error400BadRequest("Invalid licensing parameters")}
  var p *pgconn.PgError;if errors.As(err,&p){switch p.Code{case "23505":return huma.Error409Conflict("Already exists");case "23503","23514","22P02":return huma.Error400BadRequest("Invalid reference or value")}}
  slog.Error("internal request error","type",reflect.TypeOf(err).String());return huma.Error500InternalServerError("Internal error")
 }

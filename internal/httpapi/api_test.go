@@ -10,7 +10,6 @@ import (
 
  "github.com/Senkai350/aniseyra-backend/internal/auth"
  "github.com/Senkai350/aniseyra-backend/internal/domain"
- "github.com/Senkai350/aniseyra-backend/internal/keygate"
  "github.com/Senkai350/aniseyra-backend/internal/store"
 )
 func TestVersion(t *testing.T){
@@ -36,7 +35,7 @@ func TestPostgresAuth(t *testing.T){
  login,err:=a.Login(ctx,u.Login,"test-password-123");if err!=nil{t.Fatal(err)}
  p,err:=a.Authenticate(ctx,"Bearer "+login.Token);if err!=nil{t.Fatal(err)}
  if p.Has("releases.write")||p.Admin(){t.Fatal("registration granted admin privileges")}
- s:=&Server{DB:db,Auth:a,Keygate:&keygate.Client{},StorageDir:t.TempDir(),EnableDocs:true}
+ s:=&Server{DB:db,Auth:a,StorageDir:t.TempDir(),EnableDocs:true}
  h:=s.Handler();req:=httptest.NewRequest(http.MethodGet,"/api/v1/releases",nil);req.Header.Set("Authorization","Bearer "+login.Token)
  w:=httptest.NewRecorder();h.ServeHTTP(w,req);if w.Code!=403{t.Fatalf("unlicensed account got %d: %s",w.Code,w.Body.String())}
  if err=a.Logout(ctx,"Bearer "+login.Token);err!=nil{t.Fatal(err)}

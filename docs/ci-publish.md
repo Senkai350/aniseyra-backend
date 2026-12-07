@@ -2,7 +2,7 @@
 
 Use an isolated random RELEASE_UPLOAD_TOKEN (at least 32 characters) in the backend
 and a GitHub Actions secret of the same name. Store the HTTPS origin as RELEASE_SERVER_URL.
-No GitHub credentials or KeyGate administrative token are needed in the app.
+No GitHub credentials are needed in the app.
 
 Example Bash steps after producing signed installers:
 

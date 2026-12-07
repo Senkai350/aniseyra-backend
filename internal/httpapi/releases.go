@@ -63,21 +63,21 @@ func(s *Server) builds(ctx context.Context,id int64)([]domain.Build,error){
 func(s *Server) release(ctx context.Context,id int64)(domain.Release,error){
  r,err:=scanRelease(s.DB.QueryRowContext(ctx,releaseSQL+" WHERE id=$1",id));if err!=nil{return r,err};r.Builds,err=s.builds(ctx,id);return r,err
 }
-func(s *Server) readAccess(ctx context.Context,header string)(bool,*time.Time,error){
+func(s *Server) readAccess(ctx context.Context,header,deviceToken string)(bool,*time.Time,error){
  if p,err:=s.publisher(ctx,header);err==nil&&p.Has("releases.write"){return true,nil,nil}
  p,err:=s.principal(ctx,header);if err!=nil{return false,nil,err}
- cutoff,e:=s.licenseAccess(ctx,p.User.ID);return false,cutoff,fail(e)
+ cutoff,e:=s.licensing().ReleaseAccess(ctx,p.User.ID,deviceToken);return false,cutoff,fail(e)
 }
 func allowedUpdate(cutoff,published *time.Time)bool{return cutoff==nil||published!=nil&&!published.After(*cutoff)}
 func(s *Server) registerReleases(api huma.API){
  huma.Register(api,op("GET","/releases","list-releases","Releases",true),func(ctx context.Context,in *ReleaseListInput)(*Response[[]domain.Release],error){
-  publisher,cutoff,err:=s.readAccess(ctx,in.Authorization);if err!=nil{return nil,err};if in.All&&!publisher{return nil,huma.Error403Forbidden("Permission denied")}
+  publisher,cutoff,err:=s.readAccess(ctx,in.Authorization,in.DeviceToken);if err!=nil{return nil,err};if in.All&&!publisher{return nil,huma.Error403Forbidden("Permission denied")}
   rows,err:=s.DB.QueryContext(ctx,releaseSQL+" WHERE ($1 OR status='published') AND ($2::timestamptz IS NULL OR published_at<=$2) ORDER BY COALESCE(published_at,created_at) DESC,id DESC LIMIT $3 OFFSET $4",in.All,cutoff,in.Limit,in.Offset);if err!=nil{return nil,fail(err)}
   list:=[]domain.Release{};for rows.Next(){r,e:=scanRelease(rows);if e!=nil{rows.Close();return nil,fail(e)};list=append(list,r)};err=rows.Err();rows.Close();if err!=nil{return nil,fail(err)}
   for i:=range list{list[i].Builds,err=s.builds(ctx,list[i].ID);if err!=nil{return nil,fail(err)}};return good(list)
  })
  huma.Register(api,op("GET","/releases/{id}","get-release","Releases",true),func(ctx context.Context,in *IDInput)(*Response[domain.Release],error){
-  admin,cutoff,err:=s.readAccess(ctx,in.Authorization);if err!=nil{return nil,err};r,err:=s.release(ctx,in.ID);if err!=nil{return nil,fail(err)}
+  admin,cutoff,err:=s.readAccess(ctx,in.Authorization,in.DeviceToken);if err!=nil{return nil,err};r,err:=s.release(ctx,in.ID);if err!=nil{return nil,fail(err)}
   if !admin&&(r.Status!="published"||!allowedUpdate(cutoff,r.PublishedAt)){return nil,fail(sql.ErrNoRows)};return good(r)
  })
  huma.Register(api,op("POST","/releases","create-release","Releases",true),func(ctx context.Context,in *CreateReleaseInput)(*Response[domain.Release],error){
@@ -137,7 +137,7 @@ func(s *Server) upload(ctx context.Context,in *UploadInput)(*Response[domain.Bui
  if err=tx.Commit();err!=nil{return nil,fail(err)};committed=true;return good(b)
 }
 func(s *Server) download(ctx context.Context,in *IDInput)(*huma.StreamResponse,error){
- admin,cutoff,err:=s.readAccess(ctx,in.Authorization);if err!=nil{return nil,err}
+ admin,cutoff,err:=s.readAccess(ctx,in.Authorization,in.DeviceToken);if err!=nil{return nil,err}
  var key,name,status string;var size int64;var published *time.Time
  err=s.DB.QueryRowContext(ctx,"SELECT b.storage_key,b.file_name,b.size,r.status,r.published_at FROM release_builds b JOIN releases r ON r.id=b.release_id WHERE b.id=$1",in.ID).Scan(&key,&name,&size,&status,&published);if err!=nil{return nil,fail(err)}
  if !admin&&(status!="published"||!allowedUpdate(cutoff,published)){return nil,fail(sql.ErrNoRows)}
@@ -147,7 +147,7 @@ func(s *Server) download(ctx context.Context,in *IDInput)(*huma.StreamResponse,e
 }
 func(s *Server) update(ctx context.Context,in *UpdateInput)(*Response[UpdateResult],error){
  if !validVersion(in.CurrentVersion)||!validKind(in.Platform,in.Kind){return nil,huma.Error400BadRequest("Invalid version or platform/format")}
- _,cutoff,err:=s.readAccess(ctx,in.Authorization);if err!=nil{return nil,err}
+ _,cutoff,err:=s.readAccess(ctx,in.Authorization,in.DeviceToken);if err!=nil{return nil,err}
  rows,err:=s.DB.QueryContext(ctx,"SELECT r.id,r.version,b.id FROM releases r JOIN release_builds b ON b.release_id=r.id WHERE r.status='published' AND ($1::timestamptz IS NULL OR r.published_at<=$1) AND b.platform=$2 AND b.architecture=$3 AND b.kind=$4",cutoff,in.Platform,in.Architecture,in.Kind);if err!=nil{return nil,fail(err)}
  var releaseID,buildID int64;best:="v"+in.CurrentVersion
  for rows.Next(){var id,bid int64;var version string;if err=rows.Scan(&id,&version,&bid);err!=nil{rows.Close();return nil,fail(err)}

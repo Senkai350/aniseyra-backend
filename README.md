@@ -1,7 +1,7 @@
 # AniSeyra Backend
 
 Go REST API for AniSeyra: PostgreSQL, users, roles and permissions, private
-multi-platform releases, and account-bound licenses via Keygate.
+multi-platform releases, and native account-bound licenses.
 
 ## Structure
 
@@ -11,7 +11,7 @@ multi-platform releases, and account-bound licenses via Keygate.
 - internal/store — PostgreSQL and embedded versioned SQL migrations
 - internal/auth — password hashing, revocable hashed sessions and RBAC
 - internal/httpapi — Huma routes, request/response validation and OpenAPI
-- internal/keygate — provider integration, signed token validation, encrypted keys
+- internal/licensing — plans, account licenses, device challenges, offline grants and audit history
 - docs — operational/API usage
 
 ## Quick start
@@ -94,8 +94,14 @@ Module checksums are committed in go.sum; CI verifies that go mod tidy does not 
 | GET | /builds/{id}/download | License owner or publisher |
 | GET | /updates/{platform}/{architecture}?kind=apk&currentVersion=1.0.0 | License owner |
 | GET | /licenses, /licenses/me | licenses.manage / own licenses |
-| POST | /users/{id}/licenses | licenses.manage; bind existing Keygate key |
+| POST | /users/{id}/licenses | licenses.manage; issue license from plan |
 | POST | /licenses/{id}/action | licenses.manage |
+| GET / POST / PUT | /license-plans, /license-plans/{id} | licenses.manage |
+| PUT | /licenses/{id}/terms | licenses.manage |
+| POST | /licenses/{id}/challenge, /licenses/{id}/activate | License owner |
+| GET / DELETE | /licenses/{id}/devices, /licenses/{id}/devices/{deviceId} | Owner or licenses.manage |
+| GET | /licenses/{id}/events | licenses.manage |
+| GET | /licensing/public-key | Public (if signing configured) |
 
 Sessions are opaque random bearer tokens valid for 24 hours; only hashes are
 stored. All permissions are checked from PostgreSQL on every request.
@@ -104,35 +110,23 @@ bcrypt. User deletion is soft deletion to preserve authorship and license
 ownership, revokes sessions and disables licenses. Built-in roles are protected.
 All application tables and the migration ledger have created_at and updated_at.
 
-## License ownership (Keygate)
+## Native licensing
 
-Integration targets [Tabloy Keygate](https://keygate.app/docs). Configure a
-non-floating user-activation plan for AniSeyra and create a license there.
-Set KEYGATE_URL, KEYGATE_PRODUCT_ID and the pinned Ed25519 verification key
-(KEYGATE_PUBLIC_KEY, from the product/server public-key endpoint) plus a random
-LICENSE_ENCRYPTION_KEY (32 bytes, hex). For provider suspend/reinstate/revoke
-also configure a product-scoped licenses:write API key. Keep Keygate private
-behind the backend where possible and use HTTPS or a trusted internal network.
+No external service, API key or user-entered license key is required. In admin,
+create or select a plan and issue a license directly to an account. Default
+plans: Lifetime (three devices) and Trial (seven days, one device). Plan terms
+are copied on issuance, not retroactively changed by editing the plan. Disable
+a plan to stop new issuance; update individual licenses via the terms endpoint.
+Ownership cannot be changed. Revocation is permanent; suspension is reversible.
+Expiry is calculated from PostgreSQL time. Device limits apply per license,
+not across all licenses of an account. Feature codes are metadata for client
+or future server feature checks. All mutation operations create audit events
+for licenses; plan edits are not part of the per-license event stream.
 
-An administrator attaches the existing key to a user. The server activates it
-with a random immutable account identifier (identifier_type=user). PostgreSQL
-enforces unique provider license IDs and key hashes. License keys are encrypted
-with AES-256-GCM and authenticated with the account identifier, never returned
-by the API. Multiple licenses may belong to one account; one license cannot
-belong to two accounts. There is no public transfer/claim endpoint. Deleted
-accounts retain the ownership record. Only valid, enabled licenses are accepted
-for updates and downloads; every protected request verifies current Keygate
-status, signature, product, account identifier and expiry. Update entitlement
-cutoffs are respected. Provider outages fail closed. Local disable is immediate;
-provider suspend/reinstate/revoke require the scoped admin key. License creation
-is done in Keygate itself, which supports email-based customers; AniSeyra
-registration does not require email.
-
-Back up the license encryption key outside the database. Provider operations
-and database commits are not a distributed transaction: if a remote activation
-or lifecycle action succeeds before a local failure, an administrator must
-reconcile it in Keygate. Re-activation with the same account identifier is
-idempotent.
+Migration 002 deliberately drops the old external licenses and initializes an
+empty native licenses table. Existing users, roles and releases are preserved.
+Back up the DB before migration. There is no conversion or legacy plan.
+See [client protocol](docs/licensing.md).
 
 ## Releases and files
 
@@ -154,13 +148,11 @@ See [CI publication](docs/ci-publish.md).
 
 ## Deployment checklist
 
-Use TLS at a reverse proxy; no direct access to PostgreSQL, storage or Keygate
-admin endpoints. Set request body limit to 256 MiB and adequate upload/download
+Use TLS at a reverse proxy; no direct access to PostgreSQL, storage. Set request body limit to 256 MiB and adequate upload/download
 timeouts. Configure ingress rate limiting per actual client IP; backend limits
 use the immediate peer IP and are per instance. Keep Swagger disabled in
 production (it loads pinned third-party assets). Protect env files and CI secrets,
-back up storage and DB, run integration tests and a real Keygate test before
-production. No credentials or release files are public. The release API does
+back up storage and DB, run integration tests and a client activation test before production. No credentials or release files are public. The release API does
 not itself prevent a modified client from running offline.
 
 ## Optional combined deployment
