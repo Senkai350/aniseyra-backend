@@ -116,5 +116,5 @@ timeouts. Configure ingress rate limiting per actual client IP; backend limits
 use the immediate peer IP and are per instance. Keep Swagger disabled in
 production (it loads pinned third-party assets). Protect env files and CI secrets,
 back up storage and DB, run integration tests and a real Keygate test before
-production. No authentication or release files are public. The release API does
+production. No credentials or release files are public. The release API does
 not itself prevent a modified client from running offline.

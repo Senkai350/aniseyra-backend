@@ -36,6 +36,14 @@ jobs:
           go-version: '1.24.x'
           cache: false
       - run: go mod tidy
+      - name: Record resolved module lock (initial setup)
+        run: |
+          echo 'GO_MOD_BEGIN'
+          cat go.mod
+          echo 'GO_MOD_END'
+          echo 'GO_SUM_BEGIN'
+          cat go.sum
+          echo 'GO_SUM_END'
       - run: go vet ./...
       - run: go test -count=1 -race ./...
       - run: go build -trimpath ./cmd/server
