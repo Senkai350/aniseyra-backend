@@ -40,6 +40,7 @@ type syncSnapshotInfo struct {
 
 func (s *Server) registerSync(mux *http.ServeMux) {
  mux.HandleFunc("GET /api/v1/sync/state", s.syncState)
+ mux.HandleFunc("GET /api/v1/sync/pull", s.syncState)
  mux.HandleFunc("POST /api/v1/sync/push", s.syncPush)
  mux.HandleFunc("GET /api/v1/sync/snapshots", s.syncListSnapshots)
  mux.HandleFunc("POST /api/v1/sync/snapshots/{revision}/restore", s.syncRestore)
@@ -104,9 +105,34 @@ func validSyncChange(key string, raw json.RawMessage) bool {
  }
  for _,v:=range row{
   var val any;if json.Unmarshal(v,&val)!=nil{return false}
-  switch val.(type){case nil,string,float64,bool:default:return false}
+  switch val.(type){case nil,string,float64:default:return false}
  }
- return true
+ text:=func(i int, nullable bool)bool{
+  if bytes.Equal(row[i],[]byte("null")){return nullable}
+  var v string;return json.Unmarshal(row[i],&v)==nil&&len(v)<=8192
+ }
+ stamp:=func(i int,nullable bool)bool{
+  if bytes.Equal(row[i],[]byte("null")){return nullable}
+  var v string;if json.Unmarshal(row[i],&v)!=nil{return false};_,err:=time.Parse(time.RFC3339Nano,v);return err==nil
+ }
+ numeric:=func(i int,nullable bool,nonnegative bool)bool{
+  if bytes.Equal(row[i],[]byte("null")){return nullable}
+  var v float64;return json.Unmarshal(row[i],&v)==nil&&(!nonnegative||v>=0)
+ }
+ enum:=func(i int,nullable bool,values ...string)bool{
+  if bytes.Equal(row[i],[]byte("null")){return nullable}
+  var v string;if json.Unmarshal(row[i],&v)!=nil{return false};for _,allowed:=range values{if v==allowed{return true}};return false
+ }
+ switch kind{
+ case "folder":
+  var p int64
+  return text(1,false)&&enum(2,true,"planned","watching","completed","dropped")&&!bytes.Equal(row[3],[]byte("null"))&&json.Unmarshal(row[3],&p)==nil&&stamp(4,false)
+ case "item":return text(2,false)&&text(3,true)&&text(4,true)&&stamp(5,false)
+ case "progress":return numeric(3,false,true)&&numeric(4,true,true)&&stamp(5,true)&&stamp(6,true)&&stamp(7,false)&&numeric(8,true,true)&&text(9,true)&&text(10,true)&&text(11,true)&&stamp(12,false)
+ case "choice":return text(3,true)&&text(4,true)&&text(5,false)&&text(6,false)&&text(7,true)&&stamp(8,false)
+ case "watched":return (string(row[2])=="0"||string(row[2])=="1")&&enum(3,false,"auto","manual")&&stamp(4,true)&&stamp(5,false)
+ }
+ return false
 }
 func syncEqual(a,b json.RawMessage) bool {
  var aa,bb bytes.Buffer
@@ -159,6 +185,9 @@ func (s *Server) syncPush(w http.ResponseWriter,r *http.Request) {
   if _,err=tx.ExecContext(ctx,"DELETE FROM sync_operations WHERE user_id=$1 AND created_at<now()-interval '30 days'",uid);err!=nil{syncError(w,err);return}
  }
  if err=tx.Commit();err!=nil{syncError(w,err);return}
+ // The client already knows baseline + accepted patch. Only stale requests,
+ // duplicate retries and explicit reads need a full snapshot.
+ result.Entries=nil
  syncJSON(w,200,result)
 }
 func syncSave(ctx context.Context,tx *sql.Tx,uid int64,result *syncResult,raw []byte)error{

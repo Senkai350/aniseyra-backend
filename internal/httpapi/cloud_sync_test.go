@@ -2,7 +2,7 @@ package httpapi
 import ("encoding/json";"testing")
 func TestSyncChangeValidation(t *testing.T){
  for _,c:=range []struct{k,v string;valid bool}{
-  {`["folder","folder-watching"]`,`["folder-watching","Watching","watching",2,"2026-12-07"]`,true},
+  {`["folder","folder-watching"]`,`["folder-watching","Watching","watching",2,"2026-12-07T00:00:00Z"]`,true},
   {`["folder","a"]`,`["b","Watching",null,2,"x"]`,false},
   {`["folder","a"]`,`null`,true},
   {`["settings","secret"]`,`null`,false},
