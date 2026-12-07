@@ -6,6 +6,7 @@ multi-platform releases, and account-bound licenses via Keygate.
 ## Structure
 
 - cmd/server — process startup, configuration and graceful shutdown
+- internal/config — database connection configuration
 - internal/domain — typed public DTOs
 - internal/store — PostgreSQL and embedded versioned SQL migrations
 - internal/auth — password hashing, revocable hashed sessions and RBAC
@@ -15,9 +16,9 @@ multi-platform releases, and account-bound licenses via Keygate.
 
 ## Quick start
 
-1. Copy .env.example to .env and set POSTGRES_PASSWORD, DATABASE_URL and a strong
-   BOOTSTRAP_ADMIN_PASSWORD (12–72 UTF-8 bytes). Use a random hexadecimal DB
-   password or URL-encode it in DATABASE_URL.
+1. Copy .env.example to .env and set POSTGRES_PASSWORD and a strong
+   BOOTSTRAP_ADMIN_PASSWORD (12–72 UTF-8 bytes). Set POSTGRES_USER and
+   POSTGRES_DB if you want to change the defaults. No DATABASE_URL is required.
 2. Run docker compose up -d --build.
 3. The API listens at http://127.0.0.1:8080/api/v1. For local Swagger set
    ENABLE_DOCS=true before starting. Swagger UI: /swagger; OpenAPI: /openapi.json.
@@ -26,8 +27,51 @@ multi-platform releases, and account-bound licenses via Keygate.
 5. Serve the admin SPA and proxy /api/v1 to this service on the same HTTPS
    origin. Do not expose the database or the storage directory publicly.
 
-For local Go development with Go 1.24 and PostgreSQL, export the environment
-variables, then run go mod download and go run ./cmd/server. Run go test ./...;
+## Database configuration and local development
+
+The Go server constructs a PostgreSQL connection URL from these environment variables:
+
+| Variable | Default |
+|---|---|
+| POSTGRES_HOST | 127.0.0.1 |
+| POSTGRES_PORT | 5432 |
+| POSTGRES_DB | aniseyra |
+| POSTGRES_USER | aniseyra |
+| POSTGRES_PASSWORD | Required |
+| POSTGRES_SSLMODE | disable (local / trusted internal network only) |
+
+A non-empty DATABASE_URL overrides all six variables. Remove any old DATABASE_URL
+from your environment and .env to use the new settings. Passwords in POSTGRES_PASSWORD
+are plain values, not URL-encoded: the server escapes them automatically. In Compose,
+use single quotes in .env when a value contains literal dollar signs. For remote
+production databases prefer verify-full and appropriate CA configuration via DATABASE_URL.
+
+Docker Compose reads .env and passes the same database name, user and password to
+both services. Its backend uses the internal postgres hostname and port 5432;
+DATABASE_URL remains an escape hatch. Changing initialization variables does not
+change an existing PostgreSQL volume or its role password.
+
+For native Go development (Go 1.24+, existing PostgreSQL, e.g. Windows 18), create
+an empty aniseyra database first. Export the environment variables in the terminal:
+
+~~~powershell
+$env:POSTGRES_HOST = "127.0.0.1"
+$env:POSTGRES_PORT = "5432"
+$env:POSTGRES_DB = "aniseyra"
+$env:POSTGRES_USER = "postgres"
+$env:POSTGRES_PASSWORD = "YOUR_LOCAL_PASSWORD"
+$env:POSTGRES_SSLMODE = "disable"
+$env:BOOTSTRAP_ADMIN_LOGIN = "admin"
+$env:BOOTSTRAP_ADMIN_PASSWORD = "YOUR_STRONG_ADMIN_PASSWORD"
+$env:ENABLE_DOCS = "true"
+Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+go mod download
+go run ./cmd/server
+~~~
+
+Native Go does not automatically load .env; Docker Compose does. The server
+uses loopback HTTP and ./data/builds by default when running natively.
+Run go test ./...;
 integration tests require TEST_DATABASE_URL pointing to a disposable database.
 Module checksums are committed in go.sum; CI verifies that go mod tidy does not change the module lock.
 

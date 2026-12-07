@@ -12,6 +12,7 @@ import (
  "time"
 
  "github.com/Senkai350/aniseyra-backend/internal/auth"
+ "github.com/Senkai350/aniseyra-backend/internal/config"
  "github.com/Senkai350/aniseyra-backend/internal/httpapi"
  "github.com/Senkai350/aniseyra-backend/internal/keygate"
  "github.com/Senkai350/aniseyra-backend/internal/store"
@@ -21,7 +22,7 @@ func env(name,fallback string)string{if value:=os.Getenv(name);value!=""{return 
 func main(){if err:=run();err!=nil{slog.Error("server stopped","error",err);os.Exit(1)}}
 func run()error{
  ctx,cancel:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer cancel()
- dsn:=os.Getenv("DATABASE_URL");if dsn==""{return errors.New("DATABASE_URL is required")}
+ dsn,err:=config.DatabaseDSN();if err!=nil{return err}
  path:=env("STORAGE_DIR","./data/builds")
  if err:=os.MkdirAll(path,0700);err!=nil{return err}
  publishToken:=os.Getenv("RELEASE_UPLOAD_TOKEN")
