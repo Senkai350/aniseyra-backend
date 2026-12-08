@@ -94,6 +94,16 @@ func TestNativeLicenseLifecycle(t *testing.T) {
  jsonCall("POST",path+"/activate",owner.Token,"",proof(pub2,priv2),409)
  jsonCall("GET","/releases",other.Token,grant.DeviceToken,nil,403)
  jsonCall("GET","/releases",owner.Token,grant.DeviceToken,nil,200)
+ // Watch party access is tied to both account and current device grant.
+ media:=&partyMedia{SourceID:"source",ReleaseID:"release",EpisodeID:"ep",PlayerID:"player",Protocol:"hls",DubID:"dub",DubName:"Dub",Modules:[]partyModule{{ID:"source",Version:"1"},{ID:"player",Version:"1"}}}
+ createParty:=partyRequest{Op:"create",Media:media,Speed:1}
+ jsonCall("POST","/party","","",createParty,401)
+ jsonCall("POST","/party",owner.Token,"",createParty,403)
+ jsonCall("POST","/party",other.Token,grant.DeviceToken,createParty,403)
+ var created partyResponse
+ if err=json.Unmarshal(jsonCall("POST","/party",owner.Token,grant.DeviceToken,createParty,200),&created);err!=nil||created.Room==nil||created.Room.OwnerID!=owner.User.ID||len(created.Room.Code)!=6{t.Fatal("party creation",err,created.Error)}
+ var closed partyResponse
+ if err=json.Unmarshal(jsonCall("POST","/party",owner.Token,grant.DeviceToken,partyRequest{Op:"leave",RoomID:created.Room.ID},200),&closed);err!=nil||closed.Room!=nil{t.Fatal("party leave",err)}
  var release domain.Release
  if err=json.Unmarshal(jsonCall("POST","/releases",admin.Token,"",domain.ReleaseInput{Version:fmt.Sprintf("1.2.%d",time.Now().UnixNano()),Description:"Test",PatchNotes:"Test"},200),&release);err!=nil{t.Fatal(err)}
  defer db.ExecContext(ctx,"DELETE FROM releases WHERE id=$1",release.ID)

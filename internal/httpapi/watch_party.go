@@ -148,6 +148,8 @@ func(r *partyRoom) barrier(now time.Time,position float64){
 func(r *partyRoom) maybeStart(now time.Time){
  if !r.Waiting||len(r.Members)<2{return}
  for _,m:=range r.Members{if !m.Ready{return}}
+ if r.Duration==0{if owner:=r.member(r.OwnerID);owner!=nil{r.Duration=owner.Duration}}
+ for _,m:=range r.Members{if math.Abs(m.Duration-r.Duration)>2 {m.Ready=false;m.Status="error";r.bump();return}}
  r.Waiting=false;r.Playing=r.WantPlay;r.StartAt=0
  if r.Playing {r.StartAt=now.Add(600*time.Millisecond).UnixMilli()}
  r.bump()
@@ -168,6 +170,9 @@ func(h *partyHub) remove(r *partyRoom,uid int64,now time.Time){
 func(h *partyHub) prune(now time.Time){
  for _,r:=range h.rooms {
   if !r.joined&&now.Sub(r.createdAt)>5*time.Minute{h.closeRoom(r);continue}
+  if r.Playing&&r.Duration>0&&r.position(now)>=math.Max(0,r.Duration-.25){
+   r.Position=math.Max(0,r.Duration-.25);r.Playing=false;r.WantPlay=false;r.StartAt=0;r.bump()
+  }
   for _,m:=range append([]*partyMember(nil),r.Members...){
    if now.Sub(m.lastSeen)>partyHeartbeat||(r.joined&&r.Waiting&&!m.Ready&&now.Sub(r.barrierAt)>partyPrepareTimeout){
     h.remove(r,m.ID,now);if h.rooms[r.ID]==nil{break}
@@ -227,10 +232,15 @@ func(h *partyHub) action(r *partyRoom,m *partyMember,in partyRequest,now time.Ti
   switch status{case "preparing","installing","buffering","seeking","ready","error":default:return "Некорректное состояние"}
   if in.Ready {
    if in.Duration<=0{return "Не определена длительность видео"}
-   if r.Duration==0{r.Duration=in.Duration}
-   if math.Abs(r.Duration-in.Duration)>2 {in.Ready=false;status="error"}
+   if r.Duration==0&&m.ID==r.OwnerID{r.Duration=in.Duration}
+   if r.Duration>0&&math.Abs(r.Duration-in.Duration)>2 {in.Ready=false;status="error"}
   }
-  if !in.Ready&&!r.Waiting {r.barrier(now,r.position(now))}
+  if !in.Ready&&!r.Waiting {
+   position:=r.position(now)
+   // Freeze at a recent buffering position if it is close to the room clock.
+   if r.Playing&&partyFinite(in.Position)&&in.Position>=0&&in.Position<=position&&position-in.Position<=3{position=in.Position}
+   r.barrier(now,position)
+  }
   if m.Ready!=in.Ready||m.Status!=status||m.Duration!=in.Duration{m.Ready=in.Ready;m.Status=status;m.Duration=in.Duration;r.bump()}
   r.maybeStart(now)
  case "ended":
