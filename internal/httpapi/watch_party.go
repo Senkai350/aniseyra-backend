@@ -230,15 +230,18 @@ func(h *partyHub) action(r *partyRoom,m *partyMember,in partyRequest,now time.Ti
    if r.Duration==0{r.Duration=in.Duration}
    if math.Abs(r.Duration-in.Duration)>2 {in.Ready=false;status="error"}
   }
-  if !in.Ready&&r.Playing {r.barrier(now,r.position(now))}
+  if !in.Ready&&!r.Waiting {r.barrier(now,r.position(now))}
   if m.Ready!=in.Ready||m.Status!=status||m.Duration!=in.Duration{m.Ready=in.Ready;m.Status=status;m.Duration=in.Duration;r.bump()}
   r.maybeStart(now)
+ case "ended":
+  if in.Epoch==r.Epoch&&r.Duration>0&&r.position(now)>=r.Duration-2 {r.Position=math.Max(0,r.Duration-.25);r.Playing=false;r.WantPlay=false;r.StartAt=0;r.bump()}
  case "play","seek","speed","media":
   if in.Epoch!=r.Epoch{return "Состояние комнаты изменилось, повторите действие"}
   p:=r.position(now)
   switch in.Op{
   case "play":
    if !allowed(r.Permissions.Play){return "Управление воспроизведением только у администраторов"}
+   if r.WantPlay==in.Playing{return ""}
    r.WantPlay=in.Playing
    if !in.Playing {r.Position=p;r.Playing=false;r.StartAt=0;r.bump()} else if !r.Waiting {r.Position=p;r.Playing=true;r.StartAt=now.Add(600*time.Millisecond).UnixMilli();r.bump()} else {r.bump();r.maybeStart(now)}
   case "seek":
@@ -282,17 +285,18 @@ func(s *Server) partyRequest(h *partyHub,w http.ResponseWriter,r *http.Request){
  var room *partyRoom;var issue string
  if in.Op=="create"||in.Op=="join"{
   var nick string
+  h.mu.Unlock()
   ctx,cancel:=context.WithTimeout(r.Context(),3*time.Second)
   e:=s.DB.QueryRowContext(ctx,"SELECT COALESCE(NULLIF(nickname,''),login) FROM users WHERE id=$1 AND deleted_at IS NULL",uid).Scan(&nick);cancel()
+  h.mu.Lock();now=time.Now();h.prune(now)
   if e!=nil{issue="Профиль недоступен"}else if in.Op=="create"{room,issue=h.create(uid,nick,in,now)}else{
    room=h.rooms[h.codes[in.Code]]
    if room!=nil{
-    for _,m:=range room.Members{
-     var blocked bool
-     ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second)
-     e:=s.DB.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM user_blocks WHERE (user_id=$1 AND target_id=$2) OR (user_id=$2 AND target_id=$1))",uid,m.ID).Scan(&blocked);cancel()
-     if e!=nil||blocked{issue="Комната недоступна";break}
-    }
+    ids,_:=json.Marshal(partyMemberIDs(room))
+    var blocked bool
+    ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second)
+    e:=s.DB.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM user_blocks WHERE (user_id=$1 AND target_id IN (SELECT value::bigint FROM jsonb_array_elements_text($2::jsonb))) OR (target_id=$1 AND user_id IN (SELECT value::bigint FROM jsonb_array_elements_text($2::jsonb))))",uid,string(ids)).Scan(&blocked);cancel()
+    if e!=nil||blocked{issue="Комната недоступна"}
    }
    if issue==""{issue=h.join(uid,nick,room,now)}
   }
