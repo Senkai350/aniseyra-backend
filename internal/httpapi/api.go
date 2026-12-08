@@ -68,7 +68,7 @@ func(s *Server) Handler()http.Handler{
  mux:=http.NewServeMux();cfg:=huma.DefaultConfig("AniSeyra API","1.0.0")
  cfg.Components.SecuritySchemes=map[string]*huma.SecurityScheme{"bearer":{Type:"http",Scheme:"bearer"}}
  if !s.EnableDocs{cfg.DocsPath="";cfg.OpenAPIPath="";cfg.SchemasPath=""}
- api:=humago.New(mux,cfg);s.registerUsers(api);s.registerRoles(api);s.registerReleases(api);s.registerLicenses(api);s.registerSocial(api)
+ api:=humago.New(mux,cfg);s.registerUsers(api);s.registerRoles(api);s.registerReleases(api);s.registerLicenses(api);s.registerSocial(api);s.registerSync(mux)
  huma.Register(api,op("GET","/health","health","System",false),func(ctx context.Context,_ *struct{})(*Response[map[string]string],error){
   if err:=s.DB.PingContext(ctx);err!=nil{return nil,huma.Error503ServiceUnavailable("Database unavailable")};return good(map[string]string{"status":"ok"})
  })
