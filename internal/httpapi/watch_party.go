@@ -56,6 +56,7 @@ type partyMember struct {
  Duration float64 `json:"duration"`
  Status string `json:"status"`
  lastSeen time.Time
+ socket *partySocket
 }
 type partyMessage struct {
  ID uint64 `json:"id"`
@@ -289,6 +290,7 @@ func(h *partyHub) snapshot(r *partyRoom,err string,received time.Time)[]byte{
 func(s *Server) registerParty(mux *http.ServeMux){
  hub:=newPartyHub()
  mux.HandleFunc("POST /api/v1/party",func(w http.ResponseWriter,r *http.Request){s.partyRequest(hub,w,r)})
+ mux.HandleFunc("GET /api/v1/party/ws/{id}",func(w http.ResponseWriter,r *http.Request){s.partyWebSocket(hub,w,r)})
 }
 func(s *Server) partyRequest(h *partyHub,w http.ResponseWriter,r *http.Request){
  received:=time.Now()
@@ -324,7 +326,7 @@ func(s *Server) partyRequest(h *partyHub,w http.ResponseWriter,r *http.Request){
   room=h.rooms[h.users[uid]]
   if room==nil||room.ID!=in.RoomID{room=nil}else{
    m:=room.member(uid);m.lastSeen=now
-   if in.Op=="poll"&&in.Since==room.Revision{
+   if m.socket!=nil&&in.Op!="leave" {issue="Используйте WebSocket комнаты"}else if in.Op=="poll"&&in.Since==room.Revision{
     ch:=room.changed;h.mu.Unlock()
     timer:=time.NewTimer(5*time.Second);select{case <-ch:case <-timer.C:case <-r.Context().Done():timer.Stop();return};timer.Stop()
     h.mu.Lock();h.prune(time.Now());room=h.rooms[h.users[uid]]

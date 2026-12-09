@@ -10,6 +10,7 @@ import (
  "encoding/json"
  "fmt"
 
+ "net/http"
  "net/http/httptest"
  "os"
  "strings"
@@ -20,6 +21,7 @@ import (
  "github.com/Senkai350/aniseyra-backend/internal/domain"
  "github.com/Senkai350/aniseyra-backend/internal/licensing"
  "github.com/Senkai350/aniseyra-backend/internal/store"
+ "github.com/gorilla/websocket"
 )
 
 func TestNativeLicenseLifecycle(t *testing.T) {
@@ -148,6 +150,56 @@ func TestNativeLicenseLifecycle(t *testing.T) {
  if !started.Room.Playing{t.Fatal("play not synchronized")}
  stopped:=partyCall(other.Token,otherGrant.DeviceToken,partyRequest{Op:"ready",RoomID:roomID,Epoch:epoch,Status:"buffering",Duration:120,Position:20})
  if !stopped.Room.Waiting||stopped.Room.Playing{t.Fatal("buffering did not pause room")}
+ // Exercise the real network upgrade with independent licensed clients.
+ server:=httptest.NewServer(h)
+ defer server.Close()
+ wsURL:="ws"+strings.TrimPrefix(server.URL,"http")+"/api/v1/party/ws/"+roomID
+ dial:=func(token,device string,want int)*websocket.Conn{
+  t.Helper()
+  headers:=http.Header{"Authorization":[]string{"Bearer "+token},"X-Device-Token":[]string{device}}
+  conn,response,e:=websocket.DefaultDialer.Dial(wsURL,headers)
+  if want!=101{
+   if conn!=nil{conn.Close();t.Fatal("unauthorized WebSocket upgraded")}
+   if response==nil||response.StatusCode!=want{t.Fatal("unexpected WebSocket rejection",e)}
+   response.Body.Close();return nil
+  }
+  if e!=nil{t.Fatal("WebSocket upgrade",e)}
+  return conn
+ }
+ dial(owner.Token,"",403)
+ ownerWS:=dial(owner.Token,grant.DeviceToken,101);defer ownerWS.Close()
+ guestWS:=dial(other.Token,otherGrant.DeviceToken,101);defer guestWS.Close()
+ readFrame:=func(conn *websocket.Conn,accept func(partyWSFrame,partyResponse)bool)partyResponse{
+  t.Helper();_ = conn.SetReadDeadline(time.Now().Add(5*time.Second))
+  for i:=0;i<20;i++{
+   var frame partyWSFrame
+   if e:=conn.ReadJSON(&frame);e!=nil{t.Fatal("WebSocket read",e)}
+   var out partyResponse
+   if e:=json.Unmarshal(frame.Response,&out);e!=nil{t.Fatal(e)}
+   if accept(frame,out){return out}
+  }
+  t.Fatal("expected WebSocket frame not received");return partyResponse{}
+ }
+ stateFrame:=func(frame partyWSFrame,out partyResponse)bool{return frame.Type=="state"&&out.Room!=nil}
+ readFrame(ownerWS,stateFrame);readFrame(guestWS,stateFrame)
+ sendWS:=func(conn *websocket.Conn,id uint64,request partyRequest)partyResponse{
+  t.Helper();request.RoomID=roomID
+  if e:=conn.WriteJSON(partyWSRequest{ID:id,Request:request});e!=nil{t.Fatal(e)}
+  return readFrame(conn,func(frame partyWSFrame,_ partyResponse)bool{return frame.Type=="reply"&&frame.ID==id})
+ }
+ reply:=sendWS(guestWS,1,partyRequest{Op:"chat",Text:"WebSocket message"})
+ if reply.Error!=""||reply.Room==nil{t.Fatal("chat command rejected",reply.Error)}
+ push:=readFrame(ownerWS,func(frame partyWSFrame,out partyResponse)bool{
+  return frame.Type=="state"&&out.Room!=nil&&len(out.Room.Messages)==2
+ })
+ if push.Room.Messages[1].Text!="WebSocket message"{t.Fatal("chat broadcast missing")}
+ clock:=sendWS(ownerWS,2,partyRequest{Op:"clock"})
+ if clock.ServerTime<clock.ServerReceivedAt||clock.ServerReceivedAt<=0{t.Fatal("invalid WebSocket clock")}
+ // A new connection supersedes an old one without removing membership.
+ replacement:=dial(other.Token,otherGrant.DeviceToken,101);defer replacement.Close()
+ readFrame(replacement,stateFrame)
+ reply=sendWS(replacement,1,partyRequest{Op:"seek",Epoch:clock.Room.Epoch,Position:33})
+ if reply.Error!=""||reply.Room.Position!=33{t.Fatal("reconnected guest cannot seek")}
  closed:=partyCall(owner.Token,grant.DeviceToken,partyRequest{Op:"leave",RoomID:roomID})
  if closed.Room!=nil{t.Fatal("party leave")}
  if result:=partyCall(other.Token,otherGrant.DeviceToken,partyRequest{Op:"poll",RoomID:roomID});result.Room!=nil{t.Fatal("room with one member remained open")}
