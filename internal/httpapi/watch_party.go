@@ -96,6 +96,7 @@ type partyRequest struct {
  Media *partyMedia `json:"media"`
  Permissions *partyPermissions `json:"permissions"`
  Position float64 `json:"position"`
+ ReadyPosition *float64 `json:"readyPosition,omitempty"`
  Speed float64 `json:"speed"`
  Playing bool `json:"playing"`
  Ready bool `json:"ready"`
@@ -108,6 +109,7 @@ type partyRequest struct {
 type partyResponse struct {
  Room *partyRoom `json:"room"`
  ServerTime int64 `json:"serverTime"`
+ ServerReceivedAt int64 `json:"serverReceivedAt"`
  Error string `json:"error,omitempty"`
 }
 type partyQuota struct { at time.Time; requests, joins, messages int }
@@ -151,7 +153,7 @@ func(r *partyRoom) maybeStart(now time.Time){
  if r.Duration==0{if owner:=r.member(r.OwnerID);owner!=nil{r.Duration=owner.Duration}}
  for _,m:=range r.Members{if math.Abs(m.Duration-r.Duration)>2 {m.Ready=false;m.Status="error";r.bump();return}}
  r.Waiting=false;r.Playing=r.WantPlay;r.StartAt=0
- if r.Playing {r.StartAt=now.Add(600*time.Millisecond).UnixMilli()}
+ if r.Playing {r.StartAt=now.Add(time.Second).UnixMilli()}
  r.bump()
 }
 func(h *partyHub) closeRoom(r *partyRoom){
@@ -228,12 +230,18 @@ func(h *partyHub) action(r *partyRoom,m *partyMember,in partyRequest,now time.Ti
  case "ready":
   if in.Epoch!=r.Epoch{return ""}
   if !partyFinite(in.Duration)||in.Duration<0||in.Duration>86400{return "Некорректная длительность"}
+  if !partyFinite(in.Position)||in.Position<0||in.Position>86400{return "Некорректная позиция"}
   status:=in.Status
   switch status{case "preparing","installing","buffering","seeking","ready","error":default:return "Некорректное состояние"}
+  if in.Ready&&status!="ready"{return "Некорректное состояние готовности"}
   if in.Ready {
    if in.Duration<=0{return "Не определена длительность видео"}
-   if r.Duration==0&&m.ID==r.OwnerID{r.Duration=in.Duration}
+   if r.Duration==0&&m.ID==r.OwnerID{r.Duration=in.Duration;r.Position=math.Min(r.Position,math.Max(0,r.Duration-.25))}
    if r.Duration>0&&math.Abs(r.Duration-in.Duration)>2 {in.Ready=false;status="error"}
+   if in.Ready&&r.Waiting&&in.ReadyPosition!=nil {
+    target:=math.Min(r.Position,math.Max(0,in.Duration-.25))
+    if !partyFinite(*in.ReadyPosition)||math.Abs(*in.ReadyPosition-target)>.5{in.Ready=false;status="seeking"}
+   }
   }
   if !in.Ready&&!r.Waiting {
    position:=r.position(now)
@@ -253,7 +261,7 @@ func(h *partyHub) action(r *partyRoom,m *partyMember,in partyRequest,now time.Ti
    if !allowed(r.Permissions.Play){return "Управление воспроизведением только у администраторов"}
    if r.WantPlay==in.Playing{return ""}
    r.WantPlay=in.Playing
-   if !in.Playing {r.Position=p;r.Playing=false;r.StartAt=0;r.bump()} else if !r.Waiting {r.Position=p;r.Playing=true;r.StartAt=now.Add(600*time.Millisecond).UnixMilli();r.bump()} else {r.bump();r.maybeStart(now)}
+   if !in.Playing {r.Position=p;r.Playing=false;r.StartAt=0;r.bump()} else if !r.Waiting {r.Position=p;r.Playing=true;r.StartAt=now.Add(time.Second).UnixMilli();r.bump()} else {r.bump();r.maybeStart(now)}
   case "seek":
    if !allowed(r.Permissions.Seek){return "Перемотка только у администраторов"}
    if !partyFinite(in.Position)||in.Position<0||in.Position>86400{return "Некорректная позиция"}
@@ -274,15 +282,16 @@ func(h *partyHub) action(r *partyRoom,m *partyMember,in partyRequest,now time.Ti
  }
  return ""
 }
-func(h *partyHub) snapshot(r *partyRoom,err string)[]byte{
+func(h *partyHub) snapshot(r *partyRoom,err string,received time.Time)[]byte{
  // Marshal under the lock so no slice or member can race with a mutation.
- b,_:=json.Marshal(partyResponse{Room:r,ServerTime:time.Now().UnixMilli(),Error:err});return b
+ b,_:=json.Marshal(partyResponse{Room:r,ServerTime:time.Now().UnixMilli(),ServerReceivedAt:received.UnixMilli(),Error:err});return b
 }
 func(s *Server) registerParty(mux *http.ServeMux){
  hub:=newPartyHub()
  mux.HandleFunc("POST /api/v1/party",func(w http.ResponseWriter,r *http.Request){s.partyRequest(hub,w,r)})
 }
 func(s *Server) partyRequest(h *partyHub,w http.ResponseWriter,r *http.Request){
+ received:=time.Now()
  p,err:=s.Auth.Authenticate(r.Context(),r.Header.Get("Authorization"))
  if err!=nil||p.User.ID<=0{syncJSON(w,401,map[string]string{"error":"Unauthorized"});return}
  uid:=p.User.ID
@@ -323,7 +332,7 @@ func(s *Server) partyRequest(h *partyHub,w http.ResponseWriter,r *http.Request){
    }else if in.Op!="poll"{issue=h.action(room,m,in,now);room=h.rooms[h.users[uid]]}
   }
  }
- data:=h.snapshot(room,issue);h.mu.Unlock()
+ data:=h.snapshot(room,issue,received);h.mu.Unlock()
  w.Header().Set("Content-Type","application/json");_,_=w.Write(data)
 }
 

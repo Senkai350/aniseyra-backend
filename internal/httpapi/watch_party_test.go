@@ -32,3 +32,26 @@ func TestPartyDurationAndExpiry(t *testing.T){
  if !r.Waiting||r.member(2).Ready||r.member(2).Status!="error"{t.Fatal("mismatched video accepted")}
  h.prune(now.Add(partyHeartbeat+time.Second));if len(h.rooms)!=0{t.Fatal("expired room retained")}
 }
+
+func TestPartyRejectsPrematureReadyAfterSeek(t *testing.T){
+ h:=newPartyHub();now:=time.Now()
+ media:=&partyMedia{SourceID:"source",ReleaseID:"release",EpisodeID:"ep",PlayerID:"player",Protocol:"hls",DubID:"dub",DubName:"Dub",Modules:[]partyModule{{ID:"source",Version:"1"},{ID:"player",Version:"1"}}}
+ r,e:=h.create(1,"owner",partyRequest{Media:media,Speed:1,Playing:true},now);if e!=""{t.Fatal(e)}
+ if e=h.join(2,"guest",r,now);e!=""{t.Fatal(e)}
+ h.action(r,r.member(1),partyRequest{Op:"seek",Epoch:r.Epoch,Position:42},now)
+ at:=42.0;wrong:=10.0
+ ready:=partyRequest{Op:"ready",Epoch:r.Epoch,Ready:true,Status:"ready",Duration:100,ReadyPosition:&at}
+ h.action(r,r.member(1),ready,now)
+ ready.ReadyPosition=&wrong;h.action(r,r.member(2),ready,now)
+ if !r.Waiting||r.Playing||r.member(2).Ready{t.Fatal("premature readiness accepted")}
+ ready.ReadyPosition=&at;h.action(r,r.member(2),ready,now)
+ if r.Waiting||!r.Playing||r.StartAt!=now.Add(time.Second).UnixMilli(){t.Fatal("barrier did not release at common deadline")}
+}
+func TestPartyClampsInitialPositionToDuration(t *testing.T){
+ h:=newPartyHub();now:=time.Now()
+ media:=&partyMedia{SourceID:"source",ReleaseID:"release",EpisodeID:"ep",PlayerID:"player",Protocol:"hls",DubID:"dub",DubName:"Dub",Modules:[]partyModule{{ID:"source",Version:"1"},{ID:"player",Version:"1"}}}
+ r,e:=h.create(1,"owner",partyRequest{Media:media,Speed:1,Position:300},now);if e!=""{t.Fatal(e)}
+ at:=99.75
+ h.action(r,r.member(1),partyRequest{Op:"ready",Epoch:r.Epoch,Ready:true,Status:"ready",Duration:100,ReadyPosition:&at},now)
+ if r.Position!=at||!r.member(1).Ready{t.Fatal("initial position beyond video duration",r.Position)}
+}
