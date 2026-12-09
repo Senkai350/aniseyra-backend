@@ -269,7 +269,7 @@ func(h *partyHub) action(r *partyRoom,m *partyMember,in partyRequest,now time.Ti
   case "speed":
    if !allowed(r.Permissions.Speed){return "Скорость меняют администраторы"}
    if !partyFinite(in.Speed)||in.Speed<.25||in.Speed>4{return "Некорректная скорость"}
-   r.Position=p;r.Speed=in.Speed;if r.Playing{r.StartAt=now.UnixMilli()};r.bump()
+   r.Position=p;r.Speed=in.Speed;if r.Playing&&now.UnixMilli()>=r.StartAt{r.StartAt=now.UnixMilli()};r.bump()
   case "media":
    if !allowed(r.Permissions.Media){return "Источник и озвучку меняют администраторы"}
    if !partyValidMedia(in.Media){return "Некорректные параметры видео"}

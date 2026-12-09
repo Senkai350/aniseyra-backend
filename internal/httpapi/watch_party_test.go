@@ -55,3 +55,15 @@ func TestPartyClampsInitialPositionToDuration(t *testing.T){
  h.action(r,r.member(1),partyRequest{Op:"ready",Epoch:r.Epoch,Ready:true,Status:"ready",Duration:100,ReadyPosition:&at},now)
  if r.Position!=at||!r.member(1).Ready{t.Fatal("initial position beyond video duration",r.Position)}
 }
+
+func TestPartySpeedPreservesScheduledStart(t *testing.T){
+ h:=newPartyHub();now:=time.Now()
+ media:=&partyMedia{SourceID:"source",ReleaseID:"release",EpisodeID:"ep",PlayerID:"player",Protocol:"hls",DubID:"dub",DubName:"Dub",Modules:[]partyModule{{ID:"source",Version:"1"},{ID:"player",Version:"1"}}}
+ r,e:=h.create(1,"owner",partyRequest{Media:media,Speed:1,Playing:true},now);if e!=""{t.Fatal(e)}
+ h.join(2,"guest",r,now)
+ ready:=partyRequest{Op:"ready",Epoch:r.Epoch,Ready:true,Status:"ready",Duration:100}
+ h.action(r,r.member(1),ready,now);h.action(r,r.member(2),ready,now)
+ start:=r.StartAt
+ h.action(r,r.member(1),partyRequest{Op:"speed",Epoch:r.Epoch,Speed:1.5},now.Add(100*time.Millisecond))
+ if r.StartAt!=start||r.position(now.Add(200*time.Millisecond))!=0||r.Speed!=1.5{t.Fatal("speed change advanced scheduled start")}
+}

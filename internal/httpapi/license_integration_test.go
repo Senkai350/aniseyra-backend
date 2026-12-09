@@ -102,8 +102,56 @@ func TestNativeLicenseLifecycle(t *testing.T) {
  jsonCall("POST","/party",other.Token,grant.DeviceToken,createParty,403)
  var created partyResponse
  if err=json.Unmarshal(jsonCall("POST","/party",owner.Token,grant.DeviceToken,createParty,200),&created);err!=nil||created.Room==nil||created.Room.OwnerID!=owner.User.ID||len(created.Room.Code)!=6{t.Fatal("party creation",err,created.Error)}
- var closed partyResponse
- if err=json.Unmarshal(jsonCall("POST","/party",owner.Token,grant.DeviceToken,partyRequest{Op:"leave",RoomID:created.Room.ID},200),&closed);err!=nil||closed.Room!=nil{t.Fatal("party leave",err)}
+
+ // A second independent licensed device uses the same room through the actual HTTP API.
+ var otherLicense domain.License
+ if err=json.Unmarshal(jsonCall("POST",fmt.Sprintf("/users/%d/licenses",other.User.ID),admin.Token,"",map[string]any{"planId":planID},200),&otherLicense);err!=nil{t.Fatal(err)}
+ otherPath:=fmt.Sprintf("/licenses/%d",otherLicense.ID)
+ var otherChallenge domain.Challenge
+ if err=json.Unmarshal(jsonCall("POST",otherPath+"/challenge",other.Token,"",nil,200),&otherChallenge);err!=nil{t.Fatal(err)}
+ otherPublic,otherPrivate,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+ otherProof:=map[string]string{"publicKey":hex.EncodeToString(otherPublic),"signature":hex.EncodeToString(ed25519.Sign(otherPrivate,[]byte("AniSeyra device activation v1:"+otherChallenge.Challenge))),"challenge":otherChallenge.Challenge,"label":"Phone","platform":"android"}
+ var otherGrant domain.DeviceGrant
+ if err=json.Unmarshal(jsonCall("POST",otherPath+"/activate",other.Token,"",otherProof,200),&otherGrant);err!=nil{t.Fatal(err)}
+ partyCall:=func(token,device string,in partyRequest)partyResponse{
+  t.Helper();var out partyResponse
+  if e:=json.Unmarshal(jsonCall("POST","/party",token,device,in,200),&out);e!=nil{t.Fatal(e)}
+  if out.ServerReceivedAt<=0||out.ServerTime<out.ServerReceivedAt{t.Fatal("invalid clock sample")}
+  return out
+ }
+ roomID:=created.Room.ID
+ foreign:=partyCall(other.Token,otherGrant.DeviceToken,partyRequest{Op:"poll",RoomID:roomID})
+ if foreign.Room!=nil{t.Fatal("nonmember read room")}
+ joined:=partyCall(other.Token,otherGrant.DeviceToken,partyRequest{Op:"join",Code:created.Room.Code})
+ if joined.Room==nil||len(joined.Room.Members)!=2||!joined.Room.Waiting{t.Fatal("join failed",joined.Error)}
+ epoch:=joined.Room.Epoch
+ denied:=partyCall(other.Token,otherGrant.DeviceToken,partyRequest{Op:"seek",RoomID:roomID,Epoch:epoch,Position:20})
+ if denied.Error==""{t.Fatal("guest seek bypassed permissions")}
+ msg:=partyCall(other.Token,otherGrant.DeviceToken,partyRequest{Op:"chat",RoomID:roomID,Text:"Hello from Android"})
+ if msg.Room==nil||len(msg.Room.Messages)!=1||msg.Room.Messages[0].UserID!=other.User.ID{t.Fatal("chat identity")}
+ granted:=partyCall(owner.Token,grant.DeviceToken,partyRequest{Op:"admin",RoomID:roomID,UserID:other.User.ID,Admin:true})
+ if granted.Error!=""||!granted.Room.member(other.User.ID).Admin{t.Fatal("grant room admin")}
+ sought:=partyCall(other.Token,otherGrant.DeviceToken,partyRequest{Op:"seek",RoomID:roomID,Epoch:epoch,Position:20})
+ if sought.Error!=""||sought.Room.Position!=20||sought.Room.Epoch==epoch{t.Fatal("shared seek",sought.Error)}
+ epoch=sought.Room.Epoch
+ at:=20.0
+ ready:=partyRequest{Op:"ready",RoomID:roomID,Epoch:epoch,Ready:true,Status:"ready",Duration:120,ReadyPosition:&at}
+ first:=partyCall(owner.Token,grant.DeviceToken,ready)
+ if !first.Room.Waiting{t.Fatal("released before second client ready")}
+ wrong:=10.0;ready.ReadyPosition=&wrong
+ notReady:=partyCall(other.Token,otherGrant.DeviceToken,ready)
+ if !notReady.Room.Waiting||notReady.Room.member(other.User.ID).Ready{t.Fatal("accepted wrong position")}
+ ready.ReadyPosition=&at
+ both:=partyCall(other.Token,otherGrant.DeviceToken,ready)
+ if both.Room.Waiting{t.Fatal("barrier not released")}
+ started:=partyCall(other.Token,otherGrant.DeviceToken,partyRequest{Op:"play",RoomID:roomID,Epoch:epoch,Playing:true})
+ if !started.Room.Playing{t.Fatal("play not synchronized")}
+ stopped:=partyCall(other.Token,otherGrant.DeviceToken,partyRequest{Op:"ready",RoomID:roomID,Epoch:epoch,Status:"buffering",Duration:120,Position:20})
+ if !stopped.Room.Waiting||stopped.Room.Playing{t.Fatal("buffering did not pause room")}
+ closed:=partyCall(owner.Token,grant.DeviceToken,partyRequest{Op:"leave",RoomID:roomID})
+ if closed.Room!=nil{t.Fatal("party leave")}
+ if result:=partyCall(other.Token,otherGrant.DeviceToken,partyRequest{Op:"poll",RoomID:roomID});result.Room!=nil{t.Fatal("room with one member remained open")}
+
  var release domain.Release
  if err=json.Unmarshal(jsonCall("POST","/releases",admin.Token,"",domain.ReleaseInput{Version:fmt.Sprintf("1.2.%d",time.Now().UnixNano()),Description:"Test",PatchNotes:"Test"},200),&release);err!=nil{t.Fatal(err)}
  defer db.ExecContext(ctx,"DELETE FROM releases WHERE id=$1",release.ID)
